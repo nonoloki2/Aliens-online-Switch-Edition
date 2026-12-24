@@ -21,28 +21,28 @@ Inventário de nomes, extensões, tamanhos e organização de diretórios em 202
 | `ALIENS 221` | 847 | 81.058.448 |
 | `Installer for version 1.11` | 2 | 16.609.613 |
 
-## Proposta de divisão do inventário
+## Divisão do inventário
 
-O trabalho inicial deve produzir relatórios separados, sem alterações no pacote:
+O pacote original é somente leitura. Cada agente edita somente o relatório atribuído a ele. Os documentos compartilhados ficam a cargo da integração.
 
 ### Claude Code
 
 - Responsável pelo inventário estrutural de `ALIENS 070`, `ALIENS 102` e `ALIENS 111`.
 - Registrar nomes e formatos, diferenças de diretório e metadados públicos de executáveis e DLLs.
-- Não abrir, executar, desmontar nem extrair strings de binários até existir autorização explícita para começar essa fase.
+- Arquivo de trabalho exclusivo: `docs/inventory/claude.md`.
 
 ### Codex
 
 - Responsável pelo inventário estrutural de `ALIENS 212`, `ALIENS 221` e `Installer for version 1.11`.
 - Registrar nomes e formatos, diferenças de diretório e metadados públicos de executáveis e DLLs.
-- Não abrir, executar, desmontar nem extrair strings de binários até existir autorização explícita para começar essa fase.
+- Arquivo de trabalho exclusivo: [relatório do Codex](inventory/codex.md).
 
 ### Integração
 
 - Usar esta página como índice e manter um relatório por frente.
 - Comparar versões depois de ambos os relatórios, marcando observações, evidências e hipóteses em campos distintos.
 - Não copiar binários nem assets para o repositório de desenvolvimento.
-- A passagem para análise interna dos binários depende da confirmação explícita do usuário e de documentação do escopo autorizado.
+- Ao encontrar algo fora do escopo atribuído, registrar a referência no próprio relatório para a integração.
 
 ## Repetibilidade
 
