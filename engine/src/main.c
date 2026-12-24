@@ -38,6 +38,15 @@ static AoParticle g_particles[2048];
 
 static void *gl_proc(const char *n) { return SDL_GL_GetProcAddress(n); }
 
+/* --audiotest <arma> <segundos> <saida.wav>: segura o gatilho 1,5 s, solta, e grava o mixer */
+static float g_at_time;
+static void audiotest_tick(float dt)
+{
+    static const float eye[3] = {0, 0, 0};
+    g_at_time += dt;
+    ao_weapons_update(&g_level, eye, 0, 0, g_at_time > 0.1f && g_at_time < 1.6f, dt, g_particles, 2048);
+}
+
 static int count_maps(int *list)
 {
     int n = 0;
@@ -165,6 +174,19 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--nofog")) nofog = 1;
         else if (!strcmp(argv[i], "--fov") && i + 1 < argc) fov = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) sscanf(argv[++i], "%dx%d", &win_w, &win_h);
+        else if (!strcmp(argv[i], "--audiotest") && i + 3 < argc) {
+            snprintf(g_datadir, sizeof(g_datadir), "%s", AO_DATA_DEFAULT);
+            for (int j = 1; j < argc; j++)
+                if (!strcmp(argv[j], "--data") && j + 1 < argc) snprintf(g_datadir, sizeof(g_datadir), "%s", argv[j + 1]);
+            ao_log_open(AO_LOG_PATH);
+            SDL_Init(0);
+            ao_weapons_init();
+            ao_weapons_select(atoi(argv[i + 1]));
+            ao_weapons_update(&g_level, (float[3]){0, 0, 0}, 0, 0, 0, 0.5f, g_particles, 2048);
+            int r = ao_audio_record(argv[i + 3], (float)atof(argv[i + 2]), audiotest_tick);
+            ao_log("audiotest arma %s -> %s (%d)", argv[i + 1], argv[i + 3], r);
+            return r;
+        }
         else if (!strcmp(argv[i], "--fire") && i + 2 < argc) { fire_wpn = atoi(argv[++i]); fire_secs = (float)atof(argv[++i]); }
     }
     ao_log_open(AO_LOG_PATH);
@@ -251,7 +273,8 @@ int main(int argc, char **argv)
         }
         ao_render_frame(&g_level, &g_cam, &g_cfg, w, h, 0);
         ao_render_screenshot(shot, w, h);
-        ao_log("captura %dx%d em %s (cam %.0f,%.0f,%.0f)", w, h, shot, g_cam.pos[0], g_cam.pos[1], g_cam.pos[2]);
+        ao_log("captura %dx%d em %s (cam %.0f,%.0f,%.0f), %d triângulos visíveis", w, h, shot, g_cam.pos[0], g_cam.pos[1], g_cam.pos[2],
+               ao_render_stat_tris());
         SDL_Quit();
         return 0;
     }
@@ -327,6 +350,7 @@ int main(int argc, char **argv)
         }
         unsigned now = SDL_GetTicks();
         float dt = (now - last) / 1000.0f;
+        float raw_dt = dt;
         last = now;
         if (dt > 0.05f)
             dt = 0.05f;
@@ -375,16 +399,48 @@ int main(int argc, char **argv)
         int w, h;
         SDL_GL_GetDrawableSize(win, &w, &h);
         AoRenderCfg cfg = g_cfg;
-        /* teto de 2560x1440 internos para manter 60 fps no Tegra X1 encaixado */
-        if (w * cfg.supersample > 2560.0f)
-            cfg.supersample = 2560.0f / w;
-        if (cfg.supersample < 1.0f)
-            cfg.supersample = 1.0f;
+        /* Resolução dinâmica para manter 60 fps: mede o tempo médio do quadro em janelas de
+         * 0,5 s; baixa o supersample quando passa de 17,4 ms, sobe devagar quando fica em 60
+         * e não volta ao nível que já falhou por 10 s. Teto de 2560 pixels internos. */
+        {
+            static float dyn = 0, fail_at = 99, acc = 0;
+            static int nfr = 0, good = 0;
+            static unsigned fail_t = 0;
+            float maxss = cfg.supersample;
+            if (w * maxss > 2560.0f)
+                maxss = 2560.0f / w;
+            if (maxss < 1.0f)
+                maxss = 1.0f;
+            if (dyn <= 0 || dyn > maxss)
+                dyn = maxss;
+            acc += raw_dt;
+            nfr++;
+            if (acc >= 0.5f) {
+                float avg = acc / nfr * 1000.0f;
+                if (avg > 17.4f && dyn > 1.0f) {
+                    fail_at = dyn;
+                    fail_t = now;
+                    dyn -= avg > 22.0f ? 0.25f : 0.1f;
+                    if (dyn < 1.0f)
+                        dyn = 1.0f;
+                    good = 0;
+                } else if (avg < 17.0f && ++good >= 4) {
+                    float lim = (now - fail_t < 10000) ? fail_at - 0.1f : maxss;
+                    if (dyn + 0.05f <= lim)
+                        dyn += 0.05f;
+                    good = 0;
+                }
+                acc = 0;
+                nfr = 0;
+            }
+            cfg.supersample = dyn;
+        }
         ao_render_frame(&g_level, &g_cam, &cfg, w, h, now);
         SDL_GL_SwapWindow(win);
         frames++;
         if (now - fps_t >= 5000) {
-            ao_log("fps %.1f (%dx%d, supersample %.2f)", frames * 1000.0f / (now - fps_t), w, h, cfg.supersample);
+            ao_log("fps %.1f (%dx%d, supersample %.2f, %d mil triângulos)", frames * 1000.0f / (now - fps_t), w, h, cfg.supersample,
+                   ao_render_stat_tris() / 1000);
             frames = 0;
             fps_t = now;
         }

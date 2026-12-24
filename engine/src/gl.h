@@ -158,6 +158,10 @@ typedef ptrdiff_t GLintptr;
 AOGL_FUNCS(AOGL_DECL)
 #undef AOGL_DECL
 
+/* Opcional (GL 3.3 sim, GLES 3.0 não): NULL quando ausente. */
+typedef void (AOGL_API *PFN_glMultiDrawArrays)(GLenum m, const GLint *first, const GLsizei *count, GLsizei n);
+extern PFN_glMultiDrawArrays aogl_MultiDrawArrays;
+
 /* Retorna 0 em caso de sucesso; caso contrário, nome da primeira função ausente em *missing. */
 int aogl_load(void *(*getproc)(const char *), const char **missing);
 

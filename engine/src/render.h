@@ -37,5 +37,7 @@ void ao_render_frame(const AoLevel *lv, const AoCamera *cam, const AoRenderCfg *
 /* Lê a tela atual (após ao_render_frame) e grava BMP de 24 bits. */
 int ao_render_screenshot(const char *path, int w, int h);
 void ao_render_cfg_default(AoRenderCfg *cfg, AoLook look);
+/* Triângulos do cenário desenhados no último quadro (após o descarte). */
+int ao_render_stat_tris(void);
 
 #endif

@@ -17,6 +17,16 @@ static GLuint g_white, g_sky;
 static float g_aniso = 1.0f;
 static GLuint g_prog_part, g_prog_flash, g_part_vao, g_part_vbo;
 
+/* Blocos de 16x16 células para descarte por frustum: cada textura guarda seus
+ * triângulos ordenados por bloco, e cada bloco tem uma caixa no espaço GL. */
+#define CH_CELLS 16
+#define CH_N (AO_GRID / CH_CELLS)
+#define CH_COUNT (CH_N * CH_N)
+static GLint g_ch_first[AO_MAX_TEX][CH_COUNT];
+static GLsizei g_ch_count[AO_MAX_TEX][CH_COUNT];
+static float g_ch_box[CH_COUNT][6];
+static int g_stat_tris;
+
 #define MAX_PARTICLES 2048
 typedef struct {
     float x, y, z, qx, qy, qs, r, g, b;
@@ -374,6 +384,10 @@ int ao_render_init(int gles)
 
 void ao_render_load_level(const AoLevel *lv)
 {
+    for (int c = 0; c < CH_COUNT; c++) {
+        g_ch_box[c][0] = g_ch_box[c][1] = g_ch_box[c][2] = 1e9f;
+        g_ch_box[c][3] = g_ch_box[c][4] = g_ch_box[c][5] = -1e9f;
+    }
     for (int i = 0; i < AO_MAX_TEX; i++) {
         if (g_level_vbo[i]) {
             glDeleteBuffers(1, &g_level_vbo[i]);
@@ -392,7 +406,44 @@ void ao_render_load_level(const AoLevel *lv)
         glBindVertexArray(g_level_vao[i]);
         glGenBuffers(1, &g_level_vbo[i]);
         glBindBuffer(GL_ARRAY_BUFFER, g_level_vbo[i]);
-        glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)lv->batch[i].count * sizeof(AoVertex), lv->batch[i].v, GL_STATIC_DRAW);
+        {
+            const AoBatch *bt = &lv->batch[i];
+            int ntri = bt->count / 3;
+            int *tri_ch = malloc(sizeof(int) * (ntri ? ntri : 1));
+            int cnt[CH_COUNT] = {0};
+            for (int t = 0; t < ntri; t++) {
+                const AoVertex *v = &bt->v[t * 3];
+                float cx = (v[0].x + v[1].x + v[2].x) / 3.0f, cz = (v[0].z + v[1].z + v[2].z) / 3.0f;
+                int gx = (int)(cx / (AO_CELL * CH_CELLS)), gz = (int)(cz / (AO_CELL * CH_CELLS));
+                gx = gx < 0 ? 0 : gx >= CH_N ? CH_N - 1 : gx;
+                gz = gz < 0 ? 0 : gz >= CH_N ? CH_N - 1 : gz;
+                int ch = gz * CH_N + gx;
+                tri_ch[t] = ch;
+                cnt[ch]++;
+                for (int k = 0; k < 3; k++) {
+                    float *b = g_ch_box[ch];
+                    if (v[k].x < b[0]) b[0] = v[k].x;
+                    if (v[k].y < b[1]) b[1] = v[k].y;
+                    if (v[k].z < b[2]) b[2] = v[k].z;
+                    if (v[k].x > b[3]) b[3] = v[k].x;
+                    if (v[k].y > b[4]) b[4] = v[k].y;
+                    if (v[k].z > b[5]) b[5] = v[k].z;
+                }
+            }
+            int run = 0, at[CH_COUNT];
+            for (int c = 0; c < CH_COUNT; c++) {
+                g_ch_first[i][c] = run * 3;
+                g_ch_count[i][c] = cnt[c] * 3;
+                at[c] = run;
+                run += cnt[c];
+            }
+            AoVertex *sorted = malloc(sizeof(AoVertex) * (size_t)(bt->count ? bt->count : 3));
+            for (int t = 0; t < ntri; t++)
+                memcpy(&sorted[at[tri_ch[t]]++ * 3], &bt->v[t * 3], sizeof(AoVertex) * 3);
+            glBufferData(GL_ARRAY_BUFFER, (GLsizeiptr)bt->count * sizeof(AoVertex), sorted, GL_STATIC_DRAW);
+            free(sorted);
+            free(tri_ch);
+        }
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(AoVertex), (void *)offsetof(AoVertex, x));
         glEnableVertexAttribArray(1);
@@ -423,6 +474,8 @@ void ao_render_particles(const AoParticle *p, int n)
         memcpy(g_parts, p, sizeof(AoParticle) * n);
     g_nparts = n > 0 ? n : 0;
 }
+
+int ao_render_stat_tris(void) { return g_stat_tris; }
 
 void ao_render_flash(float r, float g, float b)
 {
@@ -484,6 +537,28 @@ void ao_render_frame(const AoLevel *lv, const AoCamera *cam, const AoRenderCfg *
     glUniform3f(U(g_prog_scene, "uFog"), cfg->fog_start, cfg->fog_end, cfg->fog_max);
     glUniform1i(U(g_prog_scene, "uTex"), 0);
     GLint loc_at = U(g_prog_scene, "uAlphaTest");
+    /* planos do frustum (Gribb-Hartmann) a partir da MVP em colunas */
+    unsigned char vis[CH_COUNT];
+    {
+        float pl[6][4];
+        for (int k = 0; k < 4; k++) {
+            float r0 = mvp[k * 4 + 0], r1 = mvp[k * 4 + 1], r2 = mvp[k * 4 + 2], r3 = mvp[k * 4 + 3];
+            pl[0][k] = r3 + r0; pl[1][k] = r3 - r0;
+            pl[2][k] = r3 + r1; pl[3][k] = r3 - r1;
+            pl[4][k] = r3 + r2; pl[5][k] = r3 - r2;
+        }
+        for (int c = 0; c < CH_COUNT; c++) {
+            const float *b = g_ch_box[c];
+            int in = b[0] <= b[3];
+            for (int p = 0; p < 6 && in; p++) {
+                float x = pl[p][0] > 0 ? b[3] : b[0], y = pl[p][1] > 0 ? b[4] : b[1], z = pl[p][2] > 0 ? b[5] : b[2];
+                if (pl[p][0] * x + pl[p][1] * y + pl[p][2] * z + pl[p][3] < 0)
+                    in = 0;
+            }
+            vis[c] = (unsigned char)in;
+        }
+    }
+    g_stat_tris = 0;
     for (int pass = 0; pass < 2; pass++)
         for (int i = 0; i < AO_MAX_TEX; i++) {
             if (!g_level_count[i] || g_tex_alpha[i] != pass)
@@ -496,7 +571,28 @@ void ao_render_frame(const AoLevel *lv, const AoCamera *cam, const AoRenderCfg *
             glBindTexture(GL_TEXTURE_2D, tex);
             glUniform1i(loc_at, pass);
             glBindVertexArray(g_level_vao[i]);
-            glDrawArrays(GL_TRIANGLES, 0, g_level_count[i]);
+            GLint first[CH_COUNT];
+            GLsizei count[CH_COUNT];
+            int nr = 0;
+            for (int c = 0; c < CH_COUNT; c++) {
+                if (!vis[c] || !g_ch_count[i][c])
+                    continue;
+                if (nr && first[nr - 1] + count[nr - 1] == g_ch_first[i][c])
+                    count[nr - 1] += g_ch_count[i][c];
+                else {
+                    first[nr] = g_ch_first[i][c];
+                    count[nr] = g_ch_count[i][c];
+                    nr++;
+                }
+                g_stat_tris += g_ch_count[i][c] / 3;
+            }
+            if (!nr)
+                continue;
+            if (aogl_MultiDrawArrays)
+                aogl_MultiDrawArrays(GL_TRIANGLES, first, count, nr);
+            else
+                for (int k = 0; k < nr; k++)
+                    glDrawArrays(GL_TRIANGLES, first[k], count[k]);
         }
     glDisable(GL_CULL_FACE);
 

@@ -1,6 +1,8 @@
 #include "audio.h"
 
 #include <math.h>
+#include <stdint.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -73,17 +75,21 @@ static void mix(void *ud, Uint8 *stream, int bytes)
         double p = v->pos;
         for (int f = 0; f < frames; f++) {
             int ip = (int)p;
-            if (ip >= len - 1) {
+            if (ip >= len - 3) {
                 if (v->loop) {
-                    p -= len - 1;
+                    p -= len - 3;
                     ip = (int)p;
                 } else {
                     v->snd = NULL;
                     break;
                 }
             }
+            /* Hermite cúbico (como o resampler "cubic" do OpenAL Soft usado no AvP) */
             float fr = (float)(p - ip);
-            float s = pcm[ip] + (pcm[ip + 1] - pcm[ip]) * fr;
+            float y0 = ip > 0 ? pcm[ip - 1] : pcm[ip], y1 = pcm[ip], y2 = pcm[ip + 1], y3 = pcm[ip + 2];
+            float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
+            float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
+            float s = ((c3 * fr + c2) * fr + c1) * fr + y1;
             gl += sl;
             gr += sr;
             acc[f * 2] += s * gl;
@@ -95,9 +101,10 @@ static void mix(void *ud, Uint8 *stream, int bytes)
         v->gr = v->tr;
     }
     for (int f = 0; f < frames * 2; f++) {
-        /* limitador suave para várias armas ao mesmo tempo */
-        float x = acc[f];
-        x = x / (1.0f + fabsf(x) * 0.25f);
+        /* ganho 2D do AvP (VOLUME_PLAT2DSCALE = 96/128) e limitador só acima de 0,9 */
+        float x = acc[f] * 0.75f, ax = fabsf(x);
+        if (ax > 0.9f)
+            x = (x > 0 ? 1.0f : -1.0f) * (0.9f + 0.1f * tanhf((ax - 0.9f) * 10.0f));
         int s = (int)(x * 32767.0f);
         out[f] = (int16_t)(s > 32767 ? 32767 : s < -32768 ? -32768 : s);
     }
@@ -132,6 +139,28 @@ void ao_audio_shutdown(void)
     g_dev = 0;
 }
 
+/* Passa-baixa Butterworth de 2 polos (biquad), aplicado duas vezes = 4ª ordem.
+ * Os sons do AvP são de 8 bits a 10–16 kHz: sem isso o reamostrador deixa imagens
+ * espectrais e o chiado de quantização acima da banda original ("estridente"). */
+static void lowpass(float *x, int n, float fc, float fs)
+{
+    if (fc >= fs * 0.45f)
+        return;
+    float w = 2.0f * 3.14159265f * fc / fs, cw = cosf(w), al = sinf(w) / (2.0f * 0.7071068f);
+    float a0 = 1.0f + al;
+    float b0 = (1.0f - cw) * 0.5f / a0, b1 = (1.0f - cw) / a0, b2 = b0;
+    float a1 = -2.0f * cw / a0, a2 = (1.0f - al) / a0;
+    for (int pass = 0; pass < 2; pass++) {
+        float x1 = 0, x2 = 0, y1 = 0, y2 = 0;
+        for (int i = 0; i < n; i++) {
+            float y = b0 * x[i] + b1 * x1 + b2 * x2 - a1 * y1 - a2 * y2;
+            x2 = x1; x1 = x[i];
+            y2 = y1; y1 = y;
+            x[i] = y;
+        }
+    }
+}
+
 AoSound *ao_sound_load(const char *path)
 {
     SDL_AudioSpec spec;
@@ -139,29 +168,40 @@ AoSound *ao_sound_load(const char *path)
     Uint32 len;
     if (!SDL_LoadWAV(path, &spec, &buf, &len))
         return NULL;
-    SDL_AudioCVT cvt;
-    if (SDL_BuildAudioCVT(&cvt, spec.format, spec.channels, spec.freq, AUDIO_F32SYS, 1, MIX_RATE) < 0) {
+    /* SDL_AudioStream usa sinc com janela (bem melhor que o SDL_AudioCVT) */
+    SDL_AudioStream *st = SDL_NewAudioStream(spec.format, spec.channels, spec.freq, AUDIO_F32SYS, 1, MIX_RATE);
+    if (!st) {
         SDL_FreeWAV(buf);
         return NULL;
     }
-    cvt.len = (int)len;
-    cvt.buf = SDL_malloc((size_t)len * cvt.len_mult + 16);
-    memcpy(cvt.buf, buf, len);
+    SDL_AudioStreamPut(st, buf, (int)len);
+    SDL_AudioStreamFlush(st);
     SDL_FreeWAV(buf);
-    if (cvt.needed && SDL_ConvertAudio(&cvt) < 0) {
-        SDL_free(cvt.buf);
-        return NULL;
-    }
-    int n = (cvt.needed ? cvt.len_cvt : cvt.len) / 4;
+    int bytes = SDL_AudioStreamAvailable(st);
+    int n = bytes / 4;
     AoSound *s = malloc(sizeof(AoSound));
-    s->len = n + 1;
-    s->pcm = malloc(sizeof(float) * (n + 1));
-    memcpy(s->pcm, cvt.buf, sizeof(float) * n);
-    s->pcm[n] = n ? s->pcm[n - 1] : 0;
-    SDL_free(cvt.buf);
+    s->len = n + 3;
+    s->pcm = calloc((size_t)n + 4, sizeof(float));
+    if (n > 0)
+        SDL_AudioStreamGet(st, s->pcm, n * 4);
+    SDL_FreeAudioStream(st);
+    lowpass(s->pcm, n, spec.freq * 0.45f, MIX_RATE);
+    /* 8 bits sem sinal deixam um pequeno deslocamento DC: remove */
+    double dc = 0;
+    for (int i = 0; i < n; i++)
+        dc += s->pcm[i];
+    if (n)
+        dc /= n;
+    for (int i = 0; i < n; i++)
+        s->pcm[i] -= (float)dc;
+    /* rampa de 2 ms nas pontas contra estalos */
+    int ramp = MIX_RATE / 500;
+    for (int i = 0; i < ramp && i < n / 2; i++) {
+        float g = (float)i / ramp;
+        s->pcm[n - 1 - i] *= g;
+    }
     return s;
 }
-
 void ao_sound_free(AoSound *s)
 {
     if (!s)
@@ -179,7 +219,7 @@ float ao_sound_seconds(const AoSound *s) { return s ? (float)s->len / MIX_RATE :
 
 int ao_sound_play(AoSound *s, int flags, float volume, float rate, const float *pos)
 {
-    if (!s || !g_dev)
+    if (!s)
         return 0;
     SDL_LockAudioDevice(g_dev);
     int slot = -1;
@@ -263,4 +303,27 @@ void ao_audio_listener(const float *pos, float yaw)
         if (g_voice[i].snd)
             gains_for(&g_voice[i]);
     SDL_UnlockAudioDevice(g_dev);
+}
+
+int ao_audio_record(const char *path, float seconds, void (*tick)(float dt))
+{
+    /* teste sem dispositivo: roda o mixer em blocos de 1/60 s e grava WAV 16 bits estéreo */
+    int frames = MIX_RATE / 60, blocks = (int)(seconds * 60);
+    FILE *f = fopen(path, "wb");
+    if (!f)
+        return -1;
+    int16_t *blk = malloc((size_t)frames * 4);
+    uint32_t data = (uint32_t)blocks * frames * 4, riff = 36 + data, fmt = 16, rate = MIX_RATE, br = MIX_RATE * 4;
+    uint16_t pcm = 1, ch = 2, align = 4, bits = 16;
+    fwrite("RIFF", 1, 4, f); fwrite(&riff, 4, 1, f); fwrite("WAVEfmt ", 1, 8, f); fwrite(&fmt, 4, 1, f);
+    fwrite(&pcm, 2, 1, f); fwrite(&ch, 2, 1, f); fwrite(&rate, 4, 1, f); fwrite(&br, 4, 1, f);
+    fwrite(&align, 2, 1, f); fwrite(&bits, 2, 1, f); fwrite("data", 1, 4, f); fwrite(&data, 4, 1, f);
+    for (int b = 0; b < blocks; b++) {
+        tick(1.0f / 60.0f);
+        mix(NULL, (Uint8 *)blk, frames * 4);
+        fwrite(blk, 4, (size_t)frames, f);
+    }
+    free(blk);
+    fclose(f);
+    return 0;
 }

@@ -349,31 +349,72 @@ static void read_world_light(const AoLevel *lv)
     ao_log("luz do mapa: ambiente %d, externa %d, intensidade %d", amb, out, inten);
 }
 
-/* Piso ou teto horizontal de uma célula, subdividido para a luz. up=1 piso, 0 teto. */
+/* Malha adaptativa: a face é amostrada numa grade de SUBDIV unidades (cada vértice
+ * sombreado uma vez só), e um retângulo da grade vira um único quad quando a luz de
+ * todos os pontos internos cabe na interpolação bilinear dos cantos (tolerância
+ * LIGHT_TOL em 0..255). Só subdivide onde há sombra ou borda de luz. */
+#define LIGHT_TOL 5
+
+static int region_flat(const AoVertex *g, int stride, int i0, int j0, int i1, int j1)
+{
+    const AoVertex *c00 = &g[j0 * stride + i0], *c10 = &g[j0 * stride + i1];
+    const AoVertex *c01 = &g[j1 * stride + i0], *c11 = &g[j1 * stride + i1];
+    for (int j = j0; j <= j1; j++)
+        for (int i = i0; i <= i1; i++) {
+            float u = (float)(i - i0) / (i1 - i0), v = (float)(j - j0) / (j1 - j0);
+            const AoVertex *p = &g[j * stride + i];
+#define BIL(ch) ((1 - u) * (1 - v) * c00->ch + u * (1 - v) * c10->ch + (1 - u) * v * c01->ch + u * v * c11->ch)
+            if (fabsf(p->r - BIL(r)) > LIGHT_TOL || fabsf(p->g - BIL(g)) > LIGHT_TOL || fabsf(p->b - BIL(b)) > LIGHT_TOL)
+                return 0;
+#undef BIL
+        }
+    return 1;
+}
+
+static void emit_region(AoBatch *b, const AoVertex *g, int stride, int i0, int j0, int i1, int j1, const int *order)
+{
+    if ((i1 - i0 > 1 || j1 - j0 > 1) && !region_flat(g, stride, i0, j0, i1, j1)) {
+        if (i1 - i0 >= j1 - j0) {
+            int im = (i0 + i1) / 2;
+            emit_region(b, g, stride, i0, j0, im, j1, order);
+            emit_region(b, g, stride, im, j0, i1, j1, order);
+        } else {
+            int jm = (j0 + j1) / 2;
+            emit_region(b, g, stride, i0, j0, i1, jm, order);
+            emit_region(b, g, stride, i0, jm, i1, j1, order);
+        }
+        return;
+    }
+    const AoVertex *q[4] = {&g[j0 * stride + i0], &g[j0 * stride + i1], &g[j1 * stride + i1], &g[j1 * stride + i0]};
+    for (int k = 0; k < 6; k++)
+        push(b, q[order[k]]);
+}
+
+static long g_tri_full;   /* triângulos que a grade cheia teria (estatística) */
+
+/* Piso ou teto horizontal de uma célula. up=1 piso, 0 teto. */
 static void emit_flat(AoLevel *lv, int cx, int cy, float h, int tex, int up, float ambient)
 {
     if (tex <= 0 || tex >= AO_MAX_TEX)
         tex = 0;
     AoBatch *b = &lv->batch[tex];
     float tw = g_texw[tex] ? (float)g_texw[tex] : 128.0f, th = g_texh[tex] ? (float)g_texh[tex] : 128.0f;
-    int n = (int)(AO_CELL / SUBDIV);
-    for (int j = 0; j < n; j++)
-        for (int i = 0; i < n; i++) {
-            float x0 = cx * AO_CELL + i * SUBDIV, x1 = x0 + SUBDIV;
-            float y0 = cy * AO_CELL + j * SUBDIV, y1 = y0 + SUBDIV;
-            AoVertex q[4] = {
-                mkv(x0, y0, h, x0 * 2 / tw, y0 * 2 / th), mkv(x1, y0, h, x1 * 2 / tw, y0 * 2 / th),
-                mkv(x1, y1, h, x1 * 2 / tw, y1 * 2 / th), mkv(x0, y1, h, x0 * 2 / tw, y1 * 2 / th)};
-            float nz = up ? 1.0f : -1.0f;
-            for (int k = 0; k < 4; k++)
-                shade(lv, q[k].x, q[k].z, h, 0, 0, nz, ambient, &q[k]);
-            /* Em OpenGL (X, Y=altura, Z=y do mapa), (x0,y0)->(x1,y0)->(x1,y1) gira em sentido
-             * horário visto de cima; a face da frente (CCW) aponta para baixo. */
-            int o[6] = {0, 1, 2, 0, 2, 3};
-            int ou[6] = {0, 2, 1, 0, 3, 2};
-            for (int k = 0; k < 6; k++)
-                push(b, &q[(up ? ou : o)[k]]);
+    enum { N = (int)(AO_CELL / SUBDIV) };
+    AoVertex g[(N + 1) * (N + 1)];
+    float nz = up ? 1.0f : -1.0f;
+    for (int j = 0; j <= N; j++)
+        for (int i = 0; i <= N; i++) {
+            float x = cx * AO_CELL + i * SUBDIV, y = cy * AO_CELL + j * SUBDIV;
+            AoVertex *v = &g[j * (N + 1) + i];
+            *v = mkv(x, y, h, x * 2 / tw, y * 2 / th);
+            shade(lv, v->x, v->z, h, 0, 0, nz, ambient, v);
         }
+    /* Em OpenGL (X, Y=altura, Z=y do mapa), (x0,y0)->(x1,y0)->(x1,y1) gira em sentido
+     * horário visto de cima; a face da frente (CCW) aponta para baixo. */
+    static const int o[6] = {0, 1, 2, 0, 2, 3};
+    static const int ou[6] = {0, 2, 1, 0, 3, 2};
+    emit_region(b, g, N + 1, 0, 0, N, N, up ? ou : o);
+    g_tri_full += N * N * 2;
 }
 
 /* Parede vertical na borda entre a célula A e a vizinha, olhando para dentro de A. */
@@ -394,32 +435,30 @@ static void emit_wall(AoLevel *lv, float ax, float ay, float bx, float by, float
     int nv = (int)ceilf((z1 - z0) / SUBDIV);
     if (nv < 1)
         nv = 1;
-    if (nv > 48)
-        nv = 48;
-    for (int j = 0; j < nv; j++) {
-        float za = z0 + (z1 - z0) * j / nv, zb = z0 + (z1 - z0) * (j + 1) / nv;
-        for (int i = 0; i < nh; i++) {
-            float t0 = (float)i / nh, t1 = (float)(i + 1) / nh;
-            float xa = ax + (bx - ax) * t0, ya = ay + (by - ay) * t0;
-            float xb = ax + (bx - ax) * t1, yb = ay + (by - ay) * t1;
-            float ua = (s0 + sdir * len * t0) * 2 / tw, ub = (s0 + sdir * len * t1) * 2 / tw;
-            float va = (texoff - za) * 2 / th, vb = (texoff - zb) * 2 / th;
-            AoVertex q[4] = {mkv(xa, ya, za, ua, va), mkv(xb, yb, za, ub, va), mkv(xb, yb, zb, ub, vb), mkv(xa, ya, zb, ua, vb)};
-            for (int k = 0; k < 4; k++)
-                shade(lv, q[k].x, q[k].z, q[k].y, nx, ny, 0, ambient, &q[k]);
-            /* orientação: a frente deve apontar para (nx, ny) */
-            float ex = xb - xa, ey = yb - ya;
-            /* normal OpenGL de (q0,q1,q2) = e x up, com e=(ex,0,ey) e up=(0,1,0) -> (-ey, 0, ex) */
-            float gnx = -ey, gnz = ex;
-            int front = gnx * nx + gnz * ny > 0;
-            int o[6] = {0, 1, 2, 0, 2, 3};
-            int r[6] = {0, 2, 1, 0, 3, 2};
-            for (int k = 0; k < 6; k++)
-                push(b, &q[(front ? o : r)[k]]);
+    if (nv > 96)
+        nv = 96;
+    int stride = nh + 1;
+    AoVertex *g = malloc(sizeof(AoVertex) * (size_t)stride * (nv + 1));
+    for (int j = 0; j <= nv; j++) {
+        float z = z0 + (z1 - z0) * j / nv;
+        for (int i = 0; i <= nh; i++) {
+            float t = (float)i / nh;
+            float x = ax + (bx - ax) * t, y = ay + (by - ay) * t;
+            AoVertex *v = &g[j * stride + i];
+            *v = mkv(x, y, z, (s0 + sdir * len * t) * 2 / tw, (texoff - z) * 2 / th);
+            shade(lv, x, y, z, nx, ny, 0, ambient, v);
         }
     }
+    /* orientação: a frente deve apontar para (nx, ny).
+     * normal OpenGL de (q0,q1,q2) = e x up, com e=(ex,0,ey) e up=(0,1,0) -> (-ey, 0, ex) */
+    float ex = bx - ax, ey = by - ay;
+    int front = -ey * nx + ex * ny > 0;
+    static const int o[6] = {0, 1, 2, 0, 2, 3};
+    static const int r[6] = {0, 2, 1, 0, 3, 2};
+    emit_region(b, g, stride, 0, 0, nh, nv, front ? o : r);
+    g_tri_full += (long)nh * nv * 2;
+    free(g);
 }
-
 static int wall_tex_for(const AoCell *n, const AoCell *a, float z)
 {
     int t;
@@ -599,6 +638,7 @@ int ao_level_load(AoLevel *lv, int num)
     read_texture_sizes(lv);
     read_world_light(lv);
     build_bins(lv);
+    g_tri_full = 0;
     build_mesh(lv);
     free(g_bins);
     g_bins = NULL;
@@ -606,7 +646,7 @@ int ao_level_load(AoLevel *lv, int num)
     long tris = 0;
     for (int i = 0; i < AO_MAX_TEX; i++)
         tris += lv->batch[i].count / 3;
-    ao_log("level %02d: %d luzes, %ld triângulos", num, lv->nlights, tris);
+    ao_log("level %02d: %d luzes, %ld triângulos (grade cheia teria %ld)", num, lv->nlights, tris, g_tri_full);
     return 0;
 }
 

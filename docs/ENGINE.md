@@ -81,22 +81,34 @@ INI. `[droppointNN] startx/starty` (célula) e `starta` (graus, 0 = norte, senti
 
 ## Renderização
 
-- Malha estática por textura, gerada na carga do mapa (`level.c`), entre 400 mil e 1,3 milhão de triângulos por mapa.
-- Luz pré-calculada por vértice (malha em passos de 16 unidades) a partir das luzes do `GRID.DAT`, com sombras traçadas pela grade de células.
+- Malha estática por textura, gerada na carga do mapa (`level.c`).
+- Luz pré-calculada por vértice a partir das luzes do `GRID.DAT`, com sombras traçadas pela grade de células. Cada face é amostrada em passos de 16 unidades, e a malha é **adaptativa**: um retângulo vira um único quad quando a luz interna cabe na interpolação dos cantos (tolerância 5/255).
+  - Mapa 00: 58 mil triângulos, contra 645 mil na grade cheia. Mapa 06: 65 mil, contra 1,7 milhão.
+  - A imagem é a mesma (diferença média de 0,3/255) e a carga do mapa caiu de cerca de 4 s para 0,4 s no PC.
+- Descarte por frustum em blocos de 16x16 células. Cada textura desenha só os blocos visíveis com `glMultiDrawArrays` (no GLES, um `glDrawArrays` por trecho).
+- Resolução dinâmica para manter 60 fps, com teto de 2560 pixels internos:
+  - mede o tempo do quadro em janelas de 0,5 s;
+  - baixa o supersample quando passa de 17,4 ms;
+  - sobe 0,05 quando sobra folga, sem voltar por 10 s ao nível que falhou.
+- Primeiro teste no console (build 26bf0ba, supersample 2x fixo e malha cheia): 30 a 42 fps em 1280x720. Isso motivou as três otimizações acima.
 - **Voodoo** (padrão), mesma receita aprovada no AvP: supersample 2x, mipmaps trilineares e anisotrópico, neblina por pixel de 20 a 80 m até 60%, halo (bloom 1/4 com desfoque separável, mais forte em luzes coloridas) e saída em RGB565 com Bayer 4x4.
 - **Moderno**: igual, sem o pontilhado de 16 bits, com supersample 1x e halo mais suave.
 - Céu: `BACKGRND.PCX` em projeção cilíndrica nas células com teto 32767.
 
 ## Som e armas
 
-- `audio.c`: mixer próprio sobre SDL_audio, 48 kHz estéreo, 32 vozes, atenuação por distância e pan pelo ângulo do ouvinte, limitador suave.
+- `audio.c`: mixer próprio sobre SDL_audio, 48 kHz estéreo, 32 vozes, atenuação por distância e pan pelo ângulo do ouvinte.
+  - Carga: reamostragem com `SDL_AudioStream` (sinc com janela) e passa-baixa de 4ª ordem em 45% da taxa original, que remove as imagens espectrais e o chiado dos 8 bits. Também remove o DC e aplica rampa de 2 ms no fim.
+  - Mixer: interpolação Hermite cúbica (como o resampler "cubic" do OpenAL Soft do AvP), ganho 2D do AvP (96/128) e limitador só acima de 0,9.
+  - Smart gun: chiado acima de 8 kHz caiu de −16,7 dB para −37,3 dB, e o pico de 1,37 (saturando) para 0,71. Medido com `--audiotest`.
+  - `--audiotest <arma> <segundos> saida.wav` grava o mixer sem abrir o dispositivo.
 - `weapon.c`: pulse rifle M41A (11 tiros/s), smart gun M56 (13 tiros/s) e lança-chamas M240 (jato de partículas que sobe, bate na parede e vira fumaça). Os tiros são rastreados pela grade (`ao_trace`), com traçantes, faíscas e poeira no impacto, além do clarão do cano.
 - **Os sons dessas três armas são os do AvP (1999)**, a pedido do usuário. Os originais do Aliens Online foram descartados. `tools/avp_sounds.py` extrai do `fastfile/common.ffl` do AvP do usuário 10 sons para `<dados>/avp_sounds/`:
   - pulse rifle: `pulse_start`, `pulse_loop`, `pulse_end` e `pulse_empty`;
   - smart gun: `smart1` a `smart3`;
   - lança-chamas: `flame_start`, `flame_loop` e `flame_end`.
 
-  O padrão é o do AvP: o início e o laço tocam enquanto o gatilho está apertado, e o fim toca ao soltar. A smart gun sorteia um dos três disparos e varia a altura em ±1 semitom. Os `.wav` não vão para o git, só para o cartão.
+  O padrão é o do AvP: o início e o laço tocam enquanto o gatilho está apertado, e o fim toca ao soltar. A smart gun segue o `psndproj.c` do AvP: um canal só (o próximo disparo espera o anterior acabar), nunca repete o mesmo dos três em seguida e varia a altura em ±1 semitom. Os `.wav` não vão para o git, só para o cartão.
 
 ```powershell
 py -I tools\avp_sounds.py <avp>\switch\src\avp\psndproj.h <avp>\fastfile\common.ffl "<ALIENS 221>\avp_sounds"

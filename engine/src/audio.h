@@ -26,4 +26,7 @@ void ao_sound_set_pos(int handle, const float *pos);
 /* Ouvinte: posição (x, y do mapa, z altura) e yaw da câmera. Chamar a cada quadro. */
 void ao_audio_listener(const float *pos, float yaw);
 
+/* Teste offline: grava o mixer em WAV; tick(dt) é chamado a cada 1/60 s. */
+int ao_audio_record(const char *path, float seconds, void (*tick)(float dt));
+
 #endif

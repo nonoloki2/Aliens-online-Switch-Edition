@@ -184,12 +184,20 @@ static void flame_burst(const float *eye, float yaw, float pitch)
     }
 }
 
-static void play_smart_shot(void)
+static int g_smart_h, g_smart_last = -1;
+
+/* Igual ao psndproj.c do AvP: o próximo disparo só começa quando o anterior acaba
+ * (um canal só), nunca repete o mesmo dos três em seguida, altura ±1 semitom. */
+static void smart_sound_tick(void)
 {
-    /* AvP: um dos três disparos ao acaso, altura variando ±1 semitom */
-    int s = S_SMART1 + rand() % 3;
-    float semis = (frand() * 2.0f - 1.0f);
-    ao_sound_play(g_snd[s], 0, 0.9f, powf(2.0f, semis / 12.0f), NULL);
+    if (g_smart_h && ao_sound_playing(g_smart_h))
+        return;
+    int r = rand() % 3;
+    if (r == g_smart_last)
+        r = (r + 1) % 3;
+    g_smart_last = r;
+    float semis = ((rand() & 255) - 128) / 128.0f;
+    g_smart_h = ao_sound_play(g_snd[S_SMART1 + r], 0, 1.0f, powf(2.0f, semis / 12.0f), NULL);
 }
 
 static void trigger_down(void)
@@ -232,6 +240,8 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
         g_held = 0;
         trigger_up();
     }
+    if (g_held && g_cur == AO_WPN_SMART)
+        smart_sound_tick();
     if (g_held) {
         while (g_cool <= 0) {
             g_cool += w->interval;
@@ -239,8 +249,7 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
                 flame_burst(eye, yaw, pitch);
             } else {
                 hitscan(lv, eye, yaw, pitch, w->spread, w->range, g_cur == AO_WPN_SMART);
-                if (g_cur == AO_WPN_SMART)
-                    play_smart_shot();
+
                 g_flash = 1.0f;
                 g_kick = 1.0f;
             }
