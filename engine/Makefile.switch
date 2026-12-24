@@ -1,0 +1,51 @@
+# Build Nintendo Switch (homebrew, libnx) -> build-switch/aliens.nro
+#   bash -lc "export DEVKITPRO=/opt/devkitpro; make -f Makefile.switch"
+ifeq ($(strip $(DEVKITPRO)),)
+$(error defina DEVKITPRO, ex.: export DEVKITPRO=/opt/devkitpro)
+endif
+
+PREFIX   := $(DEVKITPRO)/devkitA64/bin/aarch64-none-elf-
+CC       := $(PREFIX)gcc
+PORTLIBS := $(DEVKITPRO)/portlibs/switch
+LIBNX    := $(DEVKITPRO)/libnx
+TOOLS    := $(DEVKITPRO)/tools/bin
+
+APP_TITLE   := Aliens Online Switch Edition
+APP_AUTHOR  := nonoloki2
+APP_VERSION := 0.1.0
+
+OUT    := build-switch
+TARGET := $(OUT)/aliens
+
+SRC := $(wildcard src/*.c)
+OBJ := $(patsubst src/%.c,$(OUT)/obj/%.o,$(SRC))
+
+# Otimização para o Tegra X1 (4x Cortex-A57)
+ARCH    := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
+CFLAGS  := -g -O3 -std=gnu17 -Wall -Wextra -Wno-unused-parameter -ffunction-sections -fdata-sections \
+           -ffast-math -ftree-vectorize -flto=auto -fno-fat-lto-objects $(ARCH) \
+           -D__SWITCH__ -D_REENTRANT -I$(PORTLIBS)/include/SDL2 -I$(PORTLIBS)/include -I$(LIBNX)/include
+LDFLAGS := -specs=$(LIBNX)/switch.specs -g $(ARCH) -flto=auto -O3 -Wl,--gc-sections -Wl,-Map,$(TARGET).map
+LIBS    := -L$(PORTLIBS)/lib -L$(LIBNX)/lib -lSDL2 -lEGL -lglapi -ldrm_nouveau -lstdc++ -lnx -lpthread -lm
+
+all: $(TARGET).nro
+
+$(OUT)/obj/%.o: src/%.c src/*.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(TARGET).elf: $(OBJ)
+	$(CC) $(LDFLAGS) $(OBJ) $(LIBS) -o $@
+
+$(TARGET).nacp:
+	@mkdir -p $(OUT)
+	$(TOOLS)/nacptool --create "$(APP_TITLE)" "$(APP_AUTHOR)" "$(APP_VERSION)" $@
+
+$(TARGET).nro: $(TARGET).elf $(TARGET).nacp
+	$(TOOLS)/elf2nro $< $@ --icon=$(LIBNX)/default_icon.jpg --nacp=$(TARGET).nacp
+	@echo pronto: $@
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all clean

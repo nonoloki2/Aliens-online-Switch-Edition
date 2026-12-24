@@ -1,0 +1,34 @@
+# Build Windows (x86_64) com llvm-mingw. Roda nativo em x64 e emulado em Windows ARM64.
+#   make -f Makefile.pc TOOLS=/c/dev/tools
+TOOLS   ?= /c/dev/tools
+LLVM    ?= $(TOOLS)/llvm-mingw-20261215-ucrt-aarch64
+SDL2    ?= $(TOOLS)/SDL2-2.32.10/x86_64-w64-mingw32
+MESA    ?= $(TOOLS)/mesa/x64
+CC      := $(LLVM)/bin/x86_64-w64-mingw32-clang
+OUT     := build-pc
+TARGET  := $(OUT)/aliens.exe
+
+SRC     := $(wildcard src/*.c)
+OBJ     := $(patsubst src/%.c,$(OUT)/obj/%.o,$(SRC))
+
+CFLAGS  := -O2 -g -std=gnu17 -Wall -Wextra -Wno-unused-parameter -I$(SDL2)/include/SDL2 -Dmain=SDL_main
+LDFLAGS := -L$(SDL2)/lib -lmingw32 -lSDL2main -lSDL2 -mconsole
+
+all: $(TARGET) runtime
+
+$(OUT)/obj/%.o: src/%.c src/*.h
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c $< -o $@
+
+$(TARGET): $(OBJ)
+	$(CC) $(OBJ) -o $@ $(LDFLAGS)
+
+# SDL2 e o OpenGL do Mesa (llvmpipe na CPU; d3d12 na GPU com GALLIUM_DRIVER=d3d12)
+runtime:
+	@cp -u $(SDL2)/bin/SDL2.dll $(OUT)/
+	@cp -u $(MESA)/opengl32.dll $(MESA)/libgallium_wgl.dll $(MESA)/dxil.dll $(OUT)/
+
+clean:
+	rm -rf $(OUT)
+
+.PHONY: all runtime clean
