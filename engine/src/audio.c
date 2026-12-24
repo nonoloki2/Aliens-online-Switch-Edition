@@ -15,8 +15,9 @@
 #define MAX_DIST 3200.0f    /* 50 m */
 
 struct AoSound {
-    float *pcm;   /* mono, MIX_RATE */
+    float *pcm;   /* mono; MIX_RATE, ou a taxa original no modo "como o AvP" */
     int len;
+    float step;   /* amostras de pcm por amostra de saída (1 = já em MIX_RATE) */
 };
 
 typedef struct {
@@ -86,7 +87,7 @@ static void mix(void *ud, Uint8 *stream, int bytes)
             }
             /* Hermite cúbico (como o resampler "cubic" do OpenAL Soft usado no AvP) */
             float fr = (float)(p - ip);
-            float y0 = ip > 0 ? pcm[ip - 1] : pcm[ip], y1 = pcm[ip], y2 = pcm[ip + 1], y3 = pcm[ip + 2];
+            float y0 = ip > 0 ? pcm[ip - 1] : v->loop ? pcm[len - 4] : pcm[ip], y1 = pcm[ip], y2 = pcm[ip + 1], y3 = pcm[ip + 2];
             float c1 = 0.5f * (y2 - y0), c2 = y0 - 2.5f * y1 + 2.0f * y2 - 0.5f * y3;
             float c3 = 0.5f * (y3 - y0) + 1.5f * (y1 - y2);
             float s = ((c3 * fr + c2) * fr + c1) * fr + y1;
@@ -94,7 +95,7 @@ static void mix(void *ud, Uint8 *stream, int bytes)
             gr += sr;
             acc[f * 2] += s * gl;
             acc[f * 2 + 1] += s * gr;
-            p += v->rate;
+            p += v->rate * v->snd->step;
         }
         v->pos = p;
         v->gl = v->tl;
@@ -161,31 +162,73 @@ static void lowpass(float *x, int n, float fc, float fs)
     }
 }
 
-AoSound *ao_sound_load(const char *path)
+/* Laços (pulse rifle, lança-chamas) são processados como sinal periódico: o arquivo
+ * é repetido 3 vezes, convertido e filtrado, e fica só a cópia do meio. Assim o
+ * reamostrador e o filtro não criam emenda, e não há rampa nem zeros no ponto do laço
+ * (com 0,34 s de laço isso estalava ~3 vezes por segundo). */
+static AoSound *load(const char *path, int loop, int raw)
 {
     SDL_AudioSpec spec;
     Uint8 *buf;
     Uint32 len;
     if (!SDL_LoadWAV(path, &spec, &buf, &len))
         return NULL;
+    if (raw) {
+        /* Como o OpenAL Soft do nosso AvP: a amostra fica na taxa original e o mixer
+         * reamostra direto com interpolação cúbica, sem filtro nenhum. Mantém o brilho
+         * (inclusive o "chiado" de 8 bits) que faz parte do som do pulse rifle. */
+        SDL_AudioStream *st = SDL_NewAudioStream(spec.format, spec.channels, spec.freq, AUDIO_F32SYS, 1, spec.freq);
+        if (!st) {
+            SDL_FreeWAV(buf);
+            return NULL;
+        }
+        SDL_AudioStreamPut(st, buf, (int)len);
+        SDL_AudioStreamFlush(st);
+        SDL_FreeWAV(buf);
+        int n = SDL_AudioStreamAvailable(st) / 4;
+        AoSound *s = malloc(sizeof(AoSound));
+        s->len = n + 3;
+        s->step = (float)spec.freq / MIX_RATE;
+        s->pcm = calloc((size_t)n + 4, sizeof(float));
+        if (n > 0)
+            SDL_AudioStreamGet(st, s->pcm, n * 4);
+        SDL_FreeAudioStream(st);
+        if (loop && n >= 3)
+            for (int i = 0; i < 3; i++)
+                s->pcm[n + i] = s->pcm[i];
+        return s;
+    }
     /* SDL_AudioStream usa sinc com janela (bem melhor que o SDL_AudioCVT) */
     SDL_AudioStream *st = SDL_NewAudioStream(spec.format, spec.channels, spec.freq, AUDIO_F32SYS, 1, MIX_RATE);
     if (!st) {
         SDL_FreeWAV(buf);
         return NULL;
     }
-    SDL_AudioStreamPut(st, buf, (int)len);
+    int reps = loop ? 3 : 1;
+    for (int r = 0; r < reps; r++)
+        SDL_AudioStreamPut(st, buf, (int)len);
     SDL_AudioStreamFlush(st);
     SDL_FreeWAV(buf);
-    int bytes = SDL_AudioStreamAvailable(st);
-    int n = bytes / 4;
+    int total = SDL_AudioStreamAvailable(st) / 4;
+    float *tmp = calloc((size_t)total + 1, sizeof(float));
+    if (total > 0)
+        SDL_AudioStreamGet(st, tmp, total * 4);
+    SDL_FreeAudioStream(st);
+    /* corte só acima de 0,48 da taxa de origem: tira o chiado de quantização sem abafar */
+    lowpass(tmp, total, spec.freq * 0.48f, MIX_RATE);
+    int n = total, off = 0;
+    if (loop) {
+        n = (int)((double)(len / (SDL_AUDIO_BITSIZE(spec.format) / 8 * spec.channels)) * MIX_RATE / spec.freq + 0.5);
+        off = n;
+        if (off + n > total)
+            n = total - off;
+    }
     AoSound *s = malloc(sizeof(AoSound));
     s->len = n + 3;
+    s->step = 1.0f;
     s->pcm = calloc((size_t)n + 4, sizeof(float));
-    if (n > 0)
-        SDL_AudioStreamGet(st, s->pcm, n * 4);
-    SDL_FreeAudioStream(st);
-    lowpass(s->pcm, n, spec.freq * 0.45f, MIX_RATE);
+    memcpy(s->pcm, tmp + off, sizeof(float) * (size_t)(n > 0 ? n : 0));
+    free(tmp);
     /* 8 bits sem sinal deixam um pequeno deslocamento DC: remove */
     double dc = 0;
     for (int i = 0; i < n; i++)
@@ -194,14 +237,22 @@ AoSound *ao_sound_load(const char *path)
         dc /= n;
     for (int i = 0; i < n; i++)
         s->pcm[i] -= (float)dc;
-    /* rampa de 2 ms nas pontas contra estalos */
-    int ramp = MIX_RATE / 500;
-    for (int i = 0; i < ramp && i < n / 2; i++) {
-        float g = (float)i / ramp;
-        s->pcm[n - 1 - i] *= g;
+    if (loop && n >= 3) {
+        /* o interpolador lê 3 amostras à frente: no laço elas são o começo */
+        for (int i = 0; i < 3; i++)
+            s->pcm[n + i] = s->pcm[i];
+    } else {
+        /* rampa de 2 ms no fim contra estalos */
+        int ramp = MIX_RATE / 500;
+        for (int i = 0; i < ramp && i < n / 2; i++)
+            s->pcm[n - 1 - i] *= (float)i / ramp;
     }
     return s;
 }
+
+AoSound *ao_sound_load(const char *path) { return load(path, 0, 0); }
+AoSound *ao_sound_load_loop(const char *path) { return load(path, 1, 0); }
+AoSound *ao_sound_load_avp(const char *path, int loop) { return load(path, loop, 1); }
 void ao_sound_free(AoSound *s)
 {
     if (!s)
@@ -289,6 +340,15 @@ void ao_sound_set_pos(int handle, const float *pos)
     Voice *v = find(handle);
     if (v && v->spatial)
         memcpy(v->at, pos, sizeof(v->at));
+    SDL_UnlockAudioDevice(g_dev);
+}
+
+void ao_sound_set_rate(int handle, float rate)
+{
+    SDL_LockAudioDevice(g_dev);
+    Voice *v = find(handle);
+    if (v)
+        v->rate = rate > 0 ? rate : 1.0f;
     SDL_UnlockAudioDevice(g_dev);
 }
 

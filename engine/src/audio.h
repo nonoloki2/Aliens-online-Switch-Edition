@@ -11,6 +11,10 @@ void ao_audio_shutdown(void);
 
 /* Carrega um WAV (PCM 8/16 bits, mono/estéreo, qualquer taxa). NULL se não existir. */
 AoSound *ao_sound_load(const char *path);
+/* Mesmo, para som que vai tocar em laço: processado como sinal periódico, sem emenda. */
+AoSound *ao_sound_load_loop(const char *path);
+/* Modo "como o AvP" (OpenAL Soft): taxa original, reamostragem cúbica no mixer, sem filtro. */
+AoSound *ao_sound_load_avp(const char *path, int loop);
 void ao_sound_free(AoSound *s);
 float ao_sound_seconds(const AoSound *s);
 
@@ -22,6 +26,7 @@ int ao_sound_play(AoSound *s, int flags, float volume, float rate, const float *
 void ao_sound_stop(int handle);
 int ao_sound_playing(int handle);
 void ao_sound_set_pos(int handle, const float *pos);
+void ao_sound_set_rate(int handle, float rate);
 
 /* Ouvinte: posição (x, y do mapa, z altura) e yaw da câmera. Chamar a cada quadro. */
 void ao_audio_listener(const float *pos, float yaw);

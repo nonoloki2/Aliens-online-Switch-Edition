@@ -57,7 +57,10 @@ void ao_weapons_init(void)
     int ok = 0;
     for (int i = 0; i < S_COUNT; i++) {
         snprintf(path, sizeof(path), "%s/avp_sounds/%s", g_datadir, SND_FILE[i]);
-        g_snd[i] = ao_sound_load(path);
+        if (i <= S_PULSE_EMPTY)   /* pulse rifle: exatamente como o OpenAL do AvP toca */
+            g_snd[i] = ao_sound_load_avp(path, i == S_PULSE_LOOP);
+        else
+            g_snd[i] = i == S_FLAME_LOOP ? ao_sound_load_loop(path) : ao_sound_load(path);
         if (g_snd[i])
             ok++;
         else
@@ -242,6 +245,18 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
     }
     if (g_held && g_cur == AO_WPN_SMART)
         smart_sound_tick();
+    /* AvP: a cada 1/8 s o laço do pulse rifle muda de altura em (rand&63)-32
+     * (1536 unidades por oitava, ou seja ±1/4 de semitom) */
+    static float pitch_timer;
+    if (g_held && g_cur == AO_WPN_PULSE && g_loop_h) {
+        pitch_timer -= dt;
+        if (pitch_timer <= 0) {
+            pitch_timer = 0.125f;
+            ao_sound_set_rate(g_loop_h, powf(2.0f, ((rand() & 63) - 32) / 1536.0f));
+        }
+    } else {
+        pitch_timer = 0.125f;
+    }
     if (g_held) {
         while (g_cool <= 0) {
             g_cool += w->interval;
