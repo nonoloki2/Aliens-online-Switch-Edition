@@ -22,10 +22,17 @@ static void draw(const Mission *mission, const char *progress_message)
     printf("RELAY STATION  %u/%u  %s\n", mission->stage + 1, mission_count, mission_name(mission));
     printf("Relays: %d/%d   Health: %d/%d   Moves: %u\n\n",
            mission->relays, mission->required_relays, mission->health, mission_max_health, mission->moves);
+    if (mission->stage + 1 == mission_count) {
+        const char *grid = mission->grid_disabled ? "DISABLED" : mission_grid_live(mission) ? "LIVE" : "SAFE";
+        printf("Grid: %s   Next: %s   Turn: %u\n\n",
+               grid, mission_grid_live_next(mission) ? "LIVE" : "SAFE", mission->turns);
+    }
     for (int y = 0; y < mission_height; ++y) {
         for (int x = 0; x < mission_width; ++x) {
             char tile = mission->tiles[y][x];
             char visible = tile == '.' || (tile == 'D' && mission->relays > 0) ? ' ' : tile;
+            if (visible == '~' && !mission_grid_live(mission))
+                visible = '=';
             putchar(x == mission->x && y == mission->y ? '@' : visible);
             putchar(' ');
         }
@@ -42,6 +49,8 @@ static void draw(const Mission *mission, const char *progress_message)
         puts("\nHealth depleted. X: retry this area.");
     else if (mission->status == mission_paused)
         puts("\nPaused. B: resume");
+    else if (mission->stage + 1 == mission_count)
+        puts("\nT terminal (A)   ~ live grid   = safe grid   ZL: wait");
     else
         puts("\nR relay   D gate   M medkit   ^ hazard   E exit");
     puts("D-pad: move   B: pause   X: restart area   +: exit");
@@ -77,7 +86,11 @@ int main(void)
         } else if (pressed & HidNpadButton_A) {
             if (mission_advance(&mission))
                 progress_message = save_progress(&mission);
-        } else if (pressed & HidNpadButton_B)
+            else
+                mission_use_terminal(&mission);
+        } else if (pressed & HidNpadButton_ZL)
+            mission_wait(&mission);
+        else if (pressed & HidNpadButton_B)
             mission_toggle_pause(&mission);
         else if (pressed & HidNpadButton_Up)
             mission_move(&mission, 0, -1);

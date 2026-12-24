@@ -99,11 +99,11 @@ static void campaign(void)
     verify(walk(&m, second) && m.status == mission_complete, "Battery Hall can be completed");
     verify(mission_advance(&m) && m.stage == 2 && strcmp(mission_name(&m), "Storm Array") == 0,
            "Second exit unlocks Storm Array");
-    verify(m.required_relays == 3 && m.relays == 0 && m.moves == 0, "Final area starts with three relays");
+    verify(m.required_relays == 3 && m.relays == 0 && m.moves == 0, "Storm Array starts with three relays");
     verify(walk(&m, third) && m.status == mission_complete, "Storm Array can be completed");
-    verify(m.relays == 3 && m.health == mission_max_health, "Final route collects all three relays without damage");
-    verify(m.completed_moves + m.moves == strlen(first) + strlen(second) + strlen(third), "Campaign total counts all completed routes");
-    verify(!mission_advance(&m) && m.stage == 2, "Final exit does not advance beyond the campaign");
+    verify(m.relays == 3 && m.health == mission_max_health, "Storm Array route collects all three relays without damage");
+    verify(m.completed_moves + m.moves == strlen(first) + strlen(second) + strlen(third), "Total counts all completed routes");
+    verify(mission_advance(&m) && m.stage == 3, "Storm Array exit unlocks Power Exchange");
     mission_start(&m);
     verify(m.stage == 0 && m.completed_moves == 0 && m.status == mission_active, "New campaign clears prior progress");
     verify(m.required_relays == 2 && m.tiles[3][9] == 'R', "New campaign reconstructs first area objectives");

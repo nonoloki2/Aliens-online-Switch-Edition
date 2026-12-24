@@ -45,6 +45,19 @@ static const struct {
         "#.........#M.......E#",
         "#####################",
     }},
+    {"Power Exchange", {
+        "#####################",
+        "#S........#.........#",
+        "#....R....#..T......#",
+        "#.........#.........#",
+        "#.........~.........#",
+        "#.........#.........#",
+        "#..^......####~###~##",
+        "#.........#.........#",
+        "#.........#....R.M..#",
+        "#.........#........E#",
+        "#####################",
+    }},
 };
 
 _Static_assert(sizeof(stages) / sizeof(stages[0]) == mission_count, "Update mission_count");
@@ -109,6 +122,52 @@ const char *mission_name(const Mission *mission)
     return stages[mission->stage].name;
 }
 
+static bool grid_live_at(const Mission *mission, unsigned turn)
+{
+    return !mission->grid_disabled && turn % 4 >= 2;
+}
+
+bool mission_grid_live(const Mission *mission)
+{
+    return grid_live_at(mission, mission->turns);
+}
+
+bool mission_grid_live_next(const Mission *mission)
+{
+    return grid_live_at(mission, mission->turns + 1);
+}
+
+static void damage(Mission *mission)
+{
+    if (--mission->health == 0)
+        mission->status = mission_failed;
+}
+
+static void apply_grid_damage(Mission *mission)
+{
+    if (mission->tiles[mission->y][mission->x] == '~' && mission_grid_live(mission))
+        damage(mission);
+}
+
+bool mission_wait(Mission *mission)
+{
+    if (mission->status != mission_active)
+        return false;
+    ++mission->turns;
+    apply_grid_damage(mission);
+    return true;
+}
+
+bool mission_use_terminal(Mission *mission)
+{
+    if (mission->status != mission_active || mission->grid_disabled ||
+        mission->tiles[mission->y][mission->x] != 'T')
+        return false;
+    mission->grid_disabled = true;
+    ++mission->turns;
+    return true;
+}
+
 bool mission_move(Mission *mission, int dx, int dy)
 {
     if (mission->status != mission_active ||
@@ -128,6 +187,7 @@ bool mission_move(Mission *mission, int dx, int dy)
     mission->x = x;
     mission->y = y;
     ++mission->moves;
+    ++mission->turns;
     if (tile == 'R') {
         mission->tiles[y][x] = '.';
         ++mission->relays;
@@ -135,8 +195,9 @@ bool mission_move(Mission *mission, int dx, int dy)
         ++mission->health;
         mission->tiles[y][x] = '.';
     } else if (tile == '^') {
-        if (--mission->health == 0)
-            mission->status = mission_failed;
+        damage(mission);
+    } else if (tile == '~') {
+        apply_grid_damage(mission);
     } else if (tile == 'E') {
         mission->status = mission_complete;
     }

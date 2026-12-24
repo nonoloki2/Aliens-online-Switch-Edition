@@ -1,6 +1,6 @@
 # Relay Station
 
-Campanha original de prova para o ciclo single-player no Switch. O jogador reativa os relés e chega à saída em três áreas, Control Room, Battery Hall e Storm Array. O primeiro relé abre os portões da área e a saída exige todos os relés. Piso eletrificado causa dano e medkits recuperam vida. A tela usa o console do libnx e funciona offline.
+Campanha original de prova para o ciclo single-player no Switch. O jogador reativa os relés e chega à saída em quatro áreas, Control Room, Battery Hall, Storm Array e Power Exchange. O primeiro relé abre os portões da área e a saída exige todos os relés. Piso eletrificado causa dano e medkits recuperam vida. A tela usa o console do libnx e funciona offline.
 
 ## Compilar
 
@@ -18,13 +18,15 @@ Ao avançar com **A**, o jogo salva o começo da próxima área e o total de mov
 
 O jogo alterna entre dois arquivos de checkpoint e usa o mais recente que passar na validação. Se não conseguir gravar no cartão, exibe uma mensagem e a sessão pode continuar.
 
+Em Power Exchange, a grade alterna dois turnos seguros e dois energizados. A tela indica a fase atual e a do próximo turno, que define o dano ao pisar na grade. **ZL** espera um turno sem somar um movimento. Apertar **A** sobre o terminal `T` desliga a grade até reiniciar a área.
+
 ## Aceite no Switch
 
 1. Confira se as paredes bloqueiam o movimento e se a saída continua fechada antes dos relés.
 2. Colete os dois relés, entre na saída e pressione **A** para avançar. Em Battery Hall, confira se o portão abre com o primeiro relé.
 3. Entre no piso eletrificado e confira o indicador de vida. Use um medkit com vida abaixo do máximo. Se a vida zerar, pressione **X** para repetir a área.
 4. Pause com **B** e confirme que o direcional não move o jogador. Retome com **B**.
-5. Conclua Storm Array e confira o total de movimentos da campanha. Pressione **Y** e confirme que retornou à primeira área. Pressione **+** para retornar ao ambiente homebrew.
+5. Conclua Storm Array, avance e teste a grade em Power Exchange. Espere em piso seguro com **ZL**, cruze quando o próximo turno estiver seguro e desligue a grade no terminal. Conclua a área, confira o total de movimentos, reinicie a campanha com **Y** e saia com **+**.
 6. Avance para Battery Hall com **A** e confirme que o checkpoint foi salvo. Faça alguns movimentos, saia com **+** e reabra o NRO. Confirme que começa em Battery Hall, com zero movimentos na área e vida cheia.
 
 ## Verificações no PC
@@ -37,7 +39,14 @@ clang -std=c17 -Wall -Wextra -Werror single-player/mission.c single-player/tests
 ./single-player/build/mission-test.exe
 ```
 
-As 50 verificações passaram com LLVM MinGW ARM64 para Windows. O build devkitA64 também passou. O aceite no console físico continua pendente.
+Rode também as 50 verificações de Power Exchange. Elas cobrem tempo da grade, dano, terminal, pausa e o percurso inteiro até a saída.
+
+```powershell
+clang -std=c17 -Wall -Wextra -Werror single-player/mission.c single-player/tests/grid_test.c -o single-player/build/grid-test.exe
+./single-player/build/grid-test.exe
+```
+
+As duas suítes passaram com LLVM MinGW ARM64 para Windows. O build devkitA64 também passou. O aceite no console físico continua pendente.
 
 Para verificar a persistência, use dois caminhos ainda vazios:
 
