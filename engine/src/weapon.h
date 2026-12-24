@@ -21,6 +21,10 @@ const char *ao_weapons_name(int id);
 int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitch, int trigger, float dt,
                       AoParticle *out, int max);
 
+/* Grito de morte do alien (som do usuário em <dados>/avp_sounds/alien_death.wav),
+ * posicional. Para ser chamado pela IA/rede quando um alien morrer. */
+void ao_sfx_alien_death(const float *pos);
+
 /* Parar laços ao trocar de mapa/sair. */
 void ao_weapons_stop(void);
 
