@@ -3,6 +3,7 @@ include $(DEVKITPRO)/libnx/switch_rules
 ARCH := -march=armv8-a+crc+crypto -mtune=cortex-a57 -mtp=soft -fPIE
 APP_TITLE := Relay Station
 
+.DELETE_ON_ERROR:
 .PHONY: all
 all: build/relay-station.nro
 

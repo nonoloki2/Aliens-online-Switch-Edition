@@ -2,7 +2,11 @@
 
 #include <string.h>
 
-static const char layout[mission_height][mission_width + 1] = {
+static const struct {
+    const char *name;
+    char rows[mission_height][mission_width + 1];
+} stages[] = {
+    {"Control Room", {
     "#####################",
     "#S....#.....#......E#",
     "#.###.#.###.#.#######",
@@ -14,45 +18,119 @@ static const char layout[mission_height][mission_width + 1] = {
     "#.#####.^.#########.#",
     "#...................#",
     "#####################",
+    }},
+    {"Battery Hall", {
+        "#####################",
+        "#S....R...#.........#",
+        "#.........D....M....#",
+        "#.........#.........#",
+        "#.........#####.#####",
+        "#.........#.........#",
+        "#.........#..^^^....#",
+        "#.........#.......R.#",
+        "#.........#########.#",
+        "#.........#........E#",
+        "#####################",
+    }},
+    {"Storm Array", {
+        "#####################",
+        "#S...R....#.........#",
+        "#..###....D.....^...#",
+        "#.........#.........#",
+        "#####.#########.#####",
+        "#.........#....R....#",
+        "#.........#..^^^....#",
+        "#....R....D.........#",
+        "#.........#####.#####",
+        "#.........#M.......E#",
+        "#####################",
+    }},
 };
 
-void mission_start(Mission *mission)
+_Static_assert(sizeof(stages) / sizeof(stages[0]) == mission_count, "Update mission_count");
+
+static void load_stage(Mission *mission, unsigned stage, unsigned completed_moves)
 {
-    *mission = (Mission){0};
+    *mission = (Mission){.stage = stage, .completed_moves = completed_moves, .health = mission_max_health};
     for (int y = 0; y < mission_height; ++y) {
-        memcpy(mission->tiles[y], layout[y], mission_width);
+        memcpy(mission->tiles[y], stages[stage].rows[y], mission_width);
         for (int x = 0; x < mission_width; ++x) {
-            if (mission->tiles[y][x] == 'S') {
+            char tile = mission->tiles[y][x];
+            if (tile == 'S') {
                 mission->x = x;
                 mission->y = y;
                 mission->tiles[y][x] = '.';
+            } else if (tile == 'R') {
+                ++mission->required_relays;
             }
         }
     }
 }
 
-void mission_move(Mission *mission, int dx, int dy)
+void mission_start(Mission *mission)
 {
-    if (mission->status != mission_active)
-        return;
+    load_stage(mission, 0, 0);
+}
+
+void mission_restart(Mission *mission)
+{
+    load_stage(mission, mission->stage, mission->completed_moves);
+}
+
+bool mission_advance(Mission *mission)
+{
+    if (mission->status != mission_complete || mission->stage + 1 >= mission_count)
+        return false;
+    load_stage(mission, mission->stage + 1, mission->completed_moves + mission->moves);
+    return true;
+}
+
+bool mission_toggle_pause(Mission *mission)
+{
+    if (mission->status == mission_active)
+        mission->status = mission_paused;
+    else if (mission->status == mission_paused)
+        mission->status = mission_active;
+    else
+        return false;
+    return true;
+}
+
+const char *mission_name(const Mission *mission)
+{
+    return stages[mission->stage].name;
+}
+
+bool mission_move(Mission *mission, int dx, int dy)
+{
+    if (mission->status != mission_active ||
+        !((dx == 0 && (dy == -1 || dy == 1)) || (dy == 0 && (dx == -1 || dx == 1))))
+        return false;
 
     int x = mission->x + dx;
     int y = mission->y + dy;
     if (x < 0 || x >= mission_width || y < 0 || y >= mission_height)
-        return;
+        return false;
 
     char tile = mission->tiles[y][x];
-    if (tile == '#' || (tile == 'E' && mission->relays != mission_relays))
-        return;
+    if (tile == '#' || (tile == 'D' && mission->relays == 0) ||
+        (tile == 'E' && mission->relays != mission->required_relays))
+        return false;
 
     mission->x = x;
     mission->y = y;
+    ++mission->moves;
     if (tile == 'R') {
         mission->tiles[y][x] = '.';
         ++mission->relays;
+    } else if (tile == 'M' && mission->health < mission_max_health) {
+        ++mission->health;
+        mission->tiles[y][x] = '.';
     } else if (tile == '^') {
-        mission->status = mission_failed;
+        if (--mission->health == 0)
+            mission->status = mission_failed;
     } else if (tile == 'E') {
         mission->status = mission_complete;
     }
+    return true;
 }

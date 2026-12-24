@@ -1,6 +1,6 @@
 # Relay Station
 
-Fase original de prova para o ciclo single-player no Switch. O jogador reativa dois relés e retorna à saída. Há paredes, uma área eletrificada, vitória, derrota e reinício. A tela usa o console do libnx e funciona offline.
+Campanha original de prova para o ciclo single-player no Switch. O jogador reativa os relés e chega à saída em três áreas, Control Room, Battery Hall e Storm Array. O primeiro relé abre os portões da área e a saída exige todos os relés. Piso eletrificado causa dano e medkits recuperam vida. A tela usa o console do libnx e funciona offline.
 
 ## Compilar
 
@@ -12,13 +12,26 @@ export PATH="$DEVKITA64/bin:$DEVKITPRO/tools/bin:/usr/bin:$PATH"
 make -C single-player
 ```
 
-Abra `single-player/build/relay-station.nro` no ambiente homebrew de teste. Use o direcional para mover, **X** para reiniciar e **+** para sair. Colete os dois `R`, evite `^` e alcance a saída `E`.
+Abra `single-player/build/relay-station.nro` no ambiente homebrew de teste. Use o direcional para mover, **B** para pausar ou retomar, **X** para reiniciar a área e **+** para sair. Colete os `R`, evite `^` e alcance a saída `E`. Use **A** para avançar após concluir uma área. Ao terminar a campanha, **Y** inicia outra.
 
 ## Aceite no Switch
 
 1. Confira se as paredes bloqueiam o movimento e se a saída continua fechada antes dos relés.
-2. Colete os dois relés, confirme o contador em `2 / 2` e entre na saída. A tela deve confirmar a vitória.
-3. Reinicie com **X** e entre no piso eletrificado. A tela deve confirmar a derrota. Reinicie e confirme que os dois relés voltaram.
-4. Pressione **+** para retornar ao ambiente homebrew.
+2. Colete os dois relés, entre na saída e pressione **A** para avançar. Em Battery Hall, confira se o portão abre com o primeiro relé.
+3. Entre no piso eletrificado e confira o indicador de vida. Use um medkit com vida abaixo do máximo. Se a vida zerar, pressione **X** para repetir a área.
+4. Pause com **B** e confirme que o direcional não move o jogador. Retome com **B**.
+5. Conclua Storm Array e confira o total de movimentos da campanha. Pressione **Y** e confirme que retornou à primeira área. Pressione **+** para retornar ao ambiente homebrew.
+
+## Verificações no PC
+
+O executável de testes chama a mesma lógica C usada pelo NRO. São 50 verificações de movimento e pausa, itens e dano, e uma campanha completa com reinício e progressão. Em um Windows com Clang nativo no PATH, rode a partir da raiz:
+
+```powershell
+New-Item -ItemType Directory -Force single-player/build | Out-Null
+clang -std=c17 -Wall -Wextra -Werror single-player/mission.c single-player/tests/mission_test.c -o single-player/build/mission-test.exe
+./single-player/build/mission-test.exe
+```
+
+As 50 verificações passaram com LLVM MinGW ARM64 para Windows. O build devkitA64 também passou. O aceite no console físico continua pendente.
 
 `mission.c` contém estado e regras em C, e `main.c` adapta o direcional e a tela do Switch. O executável serve para validar o ciclo solo enquanto o motor separado evolui.
