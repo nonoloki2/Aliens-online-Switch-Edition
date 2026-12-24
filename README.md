@@ -10,6 +10,7 @@ O repositório começa com documentação e protótipos. O escopo de código, co
 - O devkitPro tem exemplos de rede LDN e p2p para Switch.
 - Ainda não há protótipo, assets, código do jogo, servidor ou teste em hardware neste repositório.
 - Leia [a visão e o plano](docs/PROJECT-PLAN.md) e [a arquitetura de rede](docs/NETWORK-ARCHITECTURE.md).
+- O inventário externo do pacote Windows está em [SOURCE-INVENTORY](docs/SOURCE-INVENTORY.md). Nenhum binário foi analisado internamente.
 
 ## Princípios iniciais
 
