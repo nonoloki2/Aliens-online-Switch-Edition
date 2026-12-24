@@ -13,14 +13,14 @@ enum {
     S_PULSE_START, S_PULSE_LOOP, S_PULSE_END, S_PULSE_EMPTY,
     S_SMART1, S_SMART2, S_SMART3,
     S_FLAME_START, S_FLAME_LOOP, S_FLAME_END,
-    S_ALIEN_DEATH,
+    S_ALIEN_DEATH, S_ALIEN_DEATH2,
     S_COUNT
 };
 static const char *SND_FILE[S_COUNT] = {
     "pulse_start.wav", "pulse_loop.wav", "pulse_end.wav", "pulse_empty.wav",
     "smart1.wav", "smart2.wav", "smart3.wav",
     "flame_start.wav", "flame_loop.wav", "flame_end.wav",
-    "alien_death.wav",
+    "alien_death.wav", "alien_death2.wav",
 };
 static AoSound *g_snd[S_COUNT];
 
@@ -73,9 +73,18 @@ void ao_weapons_init(void)
 
 void ao_sfx_alien_death(const float *pos)
 {
+    /* Pedido do usuário: não é sorteio, os dois gritos se alternam (metade cada).
+     * Só o primeiro da partida é sorteado. Sem o segundo arquivo, fica sempre o primeiro. */
+    static int next = -1;
+    if (next < 0)
+        next = rand() & 1;
+    AoSound *s = g_snd[S_ALIEN_DEATH + next];
+    if (!s)
+        s = g_snd[S_ALIEN_DEATH] ? g_snd[S_ALIEN_DEATH] : g_snd[S_ALIEN_DEATH2];
+    next ^= 1;
     /* um pouco de variação para os gritos não soarem idênticos (±1 semitom) */
     float semis = ((rand() & 255) - 128) / 128.0f;
-    ao_sound_play(g_snd[S_ALIEN_DEATH], 0, 1.0f, powf(2.0f, semis / 12.0f), pos);
+    ao_sound_play(s, 0, 1.0f, powf(2.0f, semis / 12.0f), pos);
 }
 
 const char *ao_weapons_name(int id) { return (id >= 0 && id < AO_WPN_COUNT) ? DEF[id].name : "?"; }
