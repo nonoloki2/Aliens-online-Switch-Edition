@@ -1,0 +1,11 @@
+engine/build-pc/
+engine/build-switch/
+*.bmp
+aliens_log.txt
+# dados originais do jogo nunca entram no repositório
+data/
+GRIDS/
+*.PCK
+*.MPK
+*.PCX
+__pycache__/
