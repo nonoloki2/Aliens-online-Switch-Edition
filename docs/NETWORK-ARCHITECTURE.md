@@ -51,3 +51,5 @@ O protótipo LAN não oferece autenticação ou proteção contra participantes 
 6. Bloqueio de firewall, isolamento Wi-Fi, versão incompatível, perda de conexão e reinício do host.
 
 Registrar modelo do dispositivo, ambiente homebrew usado, versões de build, topologia, resultado e logs sem dados pessoais.
+
+Os comandos e a matriz para recolher essa evidência estão em [Compilação e validação](VALIDATION.md).

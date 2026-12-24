@@ -24,5 +24,10 @@ O repositório começa com documentação e protótipos. O escopo de código, co
 - `C:\devkitPro\devkitA64\bin\aarch64-none-elf-gcc.exe`, GCC 16.1.0.
 - `C:\devkitPro\libnx`.
 - Exemplos instalados em `C:\devkitPro\examples\switch\network\ldn` e `lp2p`.
+- .NET SDK 10.0.405 e `make` do MSYS2 também estão no PATH.
 
 Esse ambiente indica uma cadeia homebrew. SDK e kit oficiais da Nintendo não foram verificados.
+
+## Próxima validação técnica
+
+Use a [matriz de validação](docs/VALIDATION.md) para separar o que pode ser confirmado no PC do que exige um console. O primeiro executável deve ser um teste de rede sem código ou conteúdo do jogo.

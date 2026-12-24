@@ -8,6 +8,8 @@ Investigar e construir uma experiência multiplayer para Nintendo Switch e PC, i
 
 Este plano descreve arquitetura e critérios de engenharia. O repositório ainda não tem implementação do jogo. A licença AGPL-3.0 no commit inicial rege o conteúdo coberto por ela no repositório e não demonstra autorização para usar código, assets, marcas ou outros materiais de terceiros.
 
+Os requisitos de build e a evidência necessária por plataforma estão em [Compilação e validação](VALIDATION.md).
+
 ## Decisões iniciais
 
 1. Alvo de desenvolvimento Switch disponível nesta máquina é homebrew, com devkitPro, devkitA64 e libnx. Suporte a hardware retail, distribuição, instalação e requisitos de conta precisam ser avaliados antes de qualquer promessa de entrega pública.
