@@ -1,6 +1,6 @@
 # Prova de transporte LAN
 
-O host Windows e os clientes Windows e Switch usam o mesmo contrato de eco UDP sobre IPv4. O objetivo deste marco é confirmar o caminho de ida e volta por endereço manual. Descoberta, salas e sincronização de partida pertencem às próximas etapas.
+Windows e Switch podem hospedar ou enviar um eco UDP usando o mesmo contrato sobre IPv4. O objetivo deste marco é confirmar o caminho de ida e volta por endereço manual. Descoberta, salas e sincronização de partida pertencem às próximas etapas.
 
 ## PC
 
@@ -29,7 +29,19 @@ export PATH="$DEVKITA64/bin:$DEVKITPRO/tools/bin:/usr/bin:$PATH"
 make -C network/switch
 ```
 
-Abra `network/switch/build/lan-probe.nro` em um ambiente homebrew de teste. Conecte o console à mesma LAN que o PC, inicie o host no IPv4 da LAN e pressione **A** no Switch para informar esse IPv4. O resultado esperado é `Echo v1` com o tempo de ida e volta. Pressione **+** para sair. Se a resposta não chegar em dois segundos, confira o endereço, a regra de entrada UDP e o isolamento entre clientes no ponto de acesso.
+Abra `network/switch/build/lan-probe.nro` no ambiente homebrew de teste. Conecte os dispositivos à mesma LAN e escolha um dos percursos:
+
+- **Switch cliente e PC host.** Inicie o host no IPv4 da LAN no PC. Pressione **A** no Switch e informe esse endereço.
+- **PC cliente e Switch host.** Pressione **X** no Switch. Rode `dotnet run --project network/pc/LanProbe.csproj --no-build -- probe <IPv4-do-Switch>` no PC.
+- **Switch cliente e Switch host.** Pressione **X** no primeiro console. No segundo, pressione **A** e informe o IPv4 do primeiro.
+
+O resultado esperado é `Echo v1` e o tempo de ida e volta no cliente. O host Switch exibe o endereço de origem dos ecos atendidos. Pressione **B** para encerrar o host ou **+** para sair. Se a resposta não chegar em dois segundos, confira o endereço, a regra de entrada UDP e o isolamento entre clientes no ponto de acesso.
+
+## Referência do co-op de AvP
+
+A branch `claude/switch-coop` de Aliens vs. Predator usa UDP IPv4 em Winsock e libnx e atende datagramas sem bloquear o loop do jogo (`157eb07`, `switch/src/net_sock.c`). O host Switch desta prova segue o mesmo princípio, atendendo até oito pacotes por quadro. A compatibilidade AvP PC–Switch foi verificada pelo mantenedor no projeto de origem.
+
+Para a fase de descoberta, o AvP também mostrou duas soluções para redes Wi-Fi com perdas de broadcast. O host anuncia periodicamente e consulta o broadcast da sub-rede (`d161bbf`). O cliente consulta diretamente o endereço de um host que já descobriu e aplica uma janela de expiração à lista (`9c08dae`). A entrada por IP desta prova fica disponível como caminho direto.
 
 ## Contrato UDP v1
 
@@ -49,4 +61,4 @@ O host responde com um único datagrama do mesmo tamanho. O cliente encerra a es
 
 - PC e Switch compilaram localmente com .NET SDK 10.0.405 e devkitA64 GCC 16.1.0 com libnx.
 - O host e o cliente PC completaram um eco em loopback. O host descartou datagramas com versão desconhecida e tamanho incorreto.
-- A execução do NRO em hardware e os testes Switch–PC e Switch–Switch permanecem pendentes. O Switch é cliente neste marco. A função de host para dois consoles será implementada depois da validação do primeiro caminho.
+- O NRO com host Switch compilou com devkitA64 e libnx. Os percursos em hardware desta prova ainda precisam ser executados.

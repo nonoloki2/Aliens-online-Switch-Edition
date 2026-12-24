@@ -7,6 +7,62 @@
 #include <sys/socket.h>
 #include <unistd.h>
 
+enum { probe_port = 32145, frame_size = 12, max_packets_per_frame = 8 };
+
+static int open_host(void)
+{
+    int fd = socket(AF_INET, SOCK_DGRAM, 0);
+    if (fd < 0) {
+        printf("Socket error: %s\n", strerror(errno));
+        return -1;
+    }
+
+    struct sockaddr_in local = {.sin_family = AF_INET, .sin_port = htons(probe_port)};
+    if (bind(fd, (struct sockaddr *)&local, sizeof(local)) < 0) {
+        printf("Unable to listen on UDP %d: %s\n", probe_port, strerror(errno));
+        close(fd);
+        return -1;
+    }
+
+    struct in_addr ip = {.s_addr = (in_addr_t)gethostid()};
+    char address[INET_ADDRSTRLEN];
+    if (ip.s_addr != INADDR_ANY && ip.s_addr != INADDR_NONE &&
+        inet_ntop(AF_INET, &ip, address, sizeof(address)) != NULL) {
+        printf("Hosting at %s:%d. B: stop\n", address, probe_port);
+    } else {
+        printf("Hosting on UDP %d. Find the LAN IPv4 in system settings. B: stop\n", probe_port);
+    }
+    return fd;
+}
+
+static bool serve_host(int fd)
+{
+    static const unsigned char header[] = {'L', 'A', 'N', 'P', 1, 1, 0, 0};
+    for (int i = 0; i < max_packets_per_frame; ++i) {
+        unsigned char frame[frame_size + 1];
+        struct sockaddr_in peer;
+        socklen_t peer_size = sizeof(peer);
+        ssize_t count = recvfrom(fd, frame, sizeof(frame), MSG_DONTWAIT,
+                                 (struct sockaddr *)&peer, &peer_size);
+        if (count < 0) {
+            if (errno == EAGAIN || errno == EWOULDBLOCK || errno == EINTR)
+                return true;
+            printf("UDP receive error: %s\n", strerror(errno));
+            return false;
+        }
+        if (count != frame_size || memcmp(frame, header, sizeof(header)) != 0)
+            continue;
+
+        frame[5] = 2;
+        if (sendto(fd, frame, frame_size, MSG_DONTWAIT, (struct sockaddr *)&peer, peer_size) == frame_size) {
+            char address[INET_ADDRSTRLEN];
+            if (inet_ntop(AF_INET, &peer.sin_addr, address, sizeof(address)) != NULL)
+                printf("Echoed request from %s\n", address);
+        }
+    }
+    return true;
+}
+
 static void probe(void)
 {
     SwkbdConfig keyboard;
@@ -18,13 +74,13 @@ static void probe(void)
 
     char address[16] = {0};
     swkbdConfigMakePresetDefault(&keyboard);
-    swkbdConfigSetGuideText(&keyboard, "PC IPv4 address");
+    swkbdConfigSetGuideText(&keyboard, "Host IPv4 address");
     rc = swkbdShow(&keyboard, address, sizeof(address));
     swkbdClose(&keyboard);
     if (R_FAILED(rc))
         return;
 
-    struct sockaddr_in host = {.sin_family = AF_INET, .sin_port = htons(32145)};
+    struct sockaddr_in host = {.sin_family = AF_INET, .sin_port = htons(probe_port)};
     if (inet_pton(AF_INET, address, &host.sin_addr) != 1 ||
         host.sin_addr.s_addr == htonl(INADDR_ANY) || ntohl(host.sin_addr.s_addr) >= 0xe0000000U) {
         puts("Enter a unicast IPv4 address.");
@@ -37,7 +93,7 @@ static void probe(void)
         return;
     }
 
-    unsigned char request[12] = {'L', 'A', 'N', 'P', 1, 1};
+    unsigned char request[frame_size] = {'L', 'A', 'N', 'P', 1, 1};
     uint64_t start = armGetSystemTick();
     uint32_t nonce = (uint32_t)start;
     memcpy(request + 8, &nonce, sizeof(nonce));
@@ -89,8 +145,9 @@ int main(void)
     padInitializeDefault(&pad);
 
     Result rc = socketInitializeDefault();
+    int host_fd = -1;
     if (R_SUCCEEDED(rc))
-        puts("LAN Probe v1\nA: enter PC address   +: exit");
+        puts("LAN Probe v1\nA: probe a host   X: host   B: stop hosting   +: exit");
     else
         printf("Socket initialization error: 0x%x\n", rc);
 
@@ -99,11 +156,24 @@ int main(void)
         u64 pressed = padGetButtonsDown(&pad);
         if (pressed & HidNpadButton_Plus)
             break;
-        if (R_SUCCEEDED(rc) && (pressed & HidNpadButton_A))
-            probe();
+        if (R_SUCCEEDED(rc)) {
+            if (host_fd >= 0) {
+                if ((pressed & HidNpadButton_B) || !serve_host(host_fd)) {
+                    close(host_fd);
+                    host_fd = -1;
+                    puts("Host stopped.");
+                }
+            } else if (pressed & HidNpadButton_X) {
+                host_fd = open_host();
+            } else if (pressed & HidNpadButton_A) {
+                probe();
+            }
+        }
         consoleUpdate(NULL);
     }
 
+    if (host_fd >= 0)
+        close(host_fd);
     if (R_SUCCEEDED(rc))
         socketExit();
     consoleExit(NULL);
