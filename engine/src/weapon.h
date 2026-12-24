@@ -1,0 +1,27 @@
+#ifndef AO_WEAPON_H
+#define AO_WEAPON_H
+
+#include "level.h"
+#include "render.h"
+
+/* Armas do fuzileiro. Os sons de disparo do pulse rifle, smart gun e lança-chamas
+ * vêm do AvP (1999) do usuário, extraídos por tools/avp_sounds.py para
+ * <dados>/avp_sounds/ — os originais do Aliens Online foram descartados a pedido. */
+
+typedef enum { AO_WPN_PULSE = 0, AO_WPN_SMART, AO_WPN_FLAME, AO_WPN_COUNT } AoWeaponId;
+
+void ao_weapons_init(void);
+void ao_weapons_select(int id);
+void ao_weapons_cycle(int dir);
+int ao_weapons_current(void);
+const char *ao_weapons_name(int id);
+
+/* Um quadro: eye = olho (x, y, z), yaw/pitch da câmera, trigger = gatilho apertado.
+ * Preenche partículas para o renderizador e devolve quantas. */
+int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitch, int trigger, float dt,
+                      AoParticle *out, int max);
+
+/* Parar laços ao trocar de mapa/sair. */
+void ao_weapons_stop(void);
+
+#endif

@@ -153,6 +153,36 @@ static int point_open(const AoLevel *lv, float x, float y, float z)
     return 0;
 }
 
+int ao_point_open(const AoLevel *lv, float x, float y, float z) { return point_open(lv, x, y, z); }
+
+float ao_trace(const AoLevel *lv, const float *from, const float *dir, float maxd, float *hit)
+{
+    /* passo de 4 unidades e refinamento binário no último trecho */
+    float t = 0, step = 4.0f;
+    while (t < maxd) {
+        float nt = t + step;
+        if (!point_open(lv, from[0] + dir[0] * nt, from[1] + dir[1] * nt, from[2] + dir[2] * nt)) {
+            float a = t, b = nt;
+            for (int i = 0; i < 6; i++) {
+                float m = (a + b) * 0.5f;
+                if (point_open(lv, from[0] + dir[0] * m, from[1] + dir[1] * m, from[2] + dir[2] * m))
+                    a = m;
+                else
+                    b = m;
+            }
+            if (hit)
+                for (int k = 0; k < 3; k++)
+                    hit[k] = from[k] + dir[k] * a;
+            return a;
+        }
+        t = nt;
+    }
+    if (hit)
+        for (int k = 0; k < 3; k++)
+            hit[k] = from[k] + dir[k] * maxd;
+    return maxd;
+}
+
 /* Segmento de luz até o ponto passa só por ar? Amostragem ao longo do raio (passo 12). */
 static int visible(const AoLevel *lv, const AoLight *l, float x, float y, float z)
 {

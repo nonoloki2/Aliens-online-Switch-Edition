@@ -6,10 +6,12 @@
 #include <string.h>
 
 #include "SDL.h"
+#include "audio.h"
 #include "data.h"
 #include "gl.h"
 #include "level.h"
 #include "render.h"
+#include "weapon.h"
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -32,6 +34,7 @@ static AoRenderCfg g_cfg;
 static float g_feet[3];
 static float g_vz;
 static int g_noclip, g_crouch, g_onground;
+static AoParticle g_particles[2048];
 
 static void *gl_proc(const char *n) { return SDL_GL_GetProcAddress(n); }
 
@@ -61,6 +64,7 @@ static int load_map(int num)
     ao_level_free(&g_level);
     memcpy(&g_level, nl, sizeof(AoLevel));
     free(nl);
+    ao_weapons_stop();
     ao_render_load_level(&g_level);
     g_feet[0] = g_level.spawn[0];
     g_feet[1] = g_level.spawn[1];
@@ -149,7 +153,8 @@ int main(int argc, char **argv)
 {
     const char *shot = NULL, *shotcam = NULL;
     int map = 0, win_w = 1280, win_h = 720, nofog = 0;
-    float fov = 60.0f;
+    float fov = 60.0f, fire_secs = 0;
+    int fire_wpn = -1;
     AoLook look = AO_LOOK_VOODOO;
     snprintf(g_datadir, sizeof(g_datadir), "%s", AO_DATA_DEFAULT);
     for (int i = 1; i < argc; i++) {
@@ -160,6 +165,7 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--nofog")) nofog = 1;
         else if (!strcmp(argv[i], "--fov") && i + 1 < argc) fov = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) sscanf(argv[++i], "%dx%d", &win_w, &win_h);
+        else if (!strcmp(argv[i], "--fire") && i + 2 < argc) { fire_wpn = atoi(argv[++i]); fire_secs = (float)atof(argv[++i]); }
     }
     ao_log_open(AO_LOG_PATH);
     ao_log("Aliens Online Switch Edition — motor %s %s", __DATE__, __TIME__);
@@ -231,12 +237,27 @@ int main(int argc, char **argv)
         }
         int w, h;
         SDL_GL_GetDrawableSize(win, &w, &h);
+        if (fire_wpn >= 0) {
+            /* teste: segura o gatilho por fire_secs (60 Hz) antes da captura */
+            ao_audio_init();
+            ao_weapons_init();
+            ao_weapons_select(fire_wpn);
+            int steps = (int)(fire_secs * 60.0f), np = 0;
+            for (int s = 0; s <= steps; s++)
+                np = ao_weapons_update(&g_level, g_cam.pos, g_cam.yaw, g_cam.pitch, s > 15, 1.0f / 60.0f, g_particles,
+                                       (int)(sizeof(g_particles) / sizeof(g_particles[0])));
+            ao_render_particles(g_particles, np);
+            ao_log("teste de disparo: %s, %d partículas", ao_weapons_name(fire_wpn), np);
+        }
         ao_render_frame(&g_level, &g_cam, &g_cfg, w, h, 0);
         ao_render_screenshot(shot, w, h);
         ao_log("captura %dx%d em %s (cam %.0f,%.0f,%.0f)", w, h, shot, g_cam.pos[0], g_cam.pos[1], g_cam.pos[2]);
         SDL_Quit();
         return 0;
     }
+
+    ao_audio_init();
+    ao_weapons_init();
 
     SDL_GameController *pad = NULL;
     for (int i = 0; i < SDL_NumJoysticks(); i++)
@@ -249,7 +270,7 @@ int main(int argc, char **argv)
     int frames = 0, running = 1, shotn = 0;
     while (running) {
         SDL_Event e;
-        int jump = 0;
+        int jump = 0, mouse_fire = (SDL_GetMouseState(NULL, NULL) & SDL_BUTTON(SDL_BUTTON_LEFT)) != 0;
         while (SDL_PollEvent(&e)) {
             if (e.type == SDL_QUIT)
                 running = 0;
@@ -258,6 +279,8 @@ int main(int argc, char **argv)
             else if (e.type == SDL_MOUSEMOTION) {
                 g_cam.yaw += e.motion.xrel * 0.0025f;
                 g_cam.pitch -= e.motion.yrel * 0.0025f;
+            } else if (e.type == SDL_MOUSEWHEEL) {
+                ao_weapons_cycle(e.wheel.y > 0 ? -1 : 1);
             } else if (e.type == SDL_KEYDOWN || e.type == SDL_CONTROLLERBUTTONDOWN) {
                 int k = e.type == SDL_KEYDOWN ? e.key.keysym.sym : -1;
                 int b = e.type == SDL_CONTROLLERBUTTONDOWN ? e.cbutton.button : -1;
@@ -276,11 +299,17 @@ int main(int argc, char **argv)
                     jump = 1;
                 if (k == SDLK_c || b == SDL_CONTROLLER_BUTTON_LEFTSTICK)
                     g_crouch = !g_crouch;
-                if (k == SDLK_PAGEUP || b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER) {
+                if (b == SDL_CONTROLLER_BUTTON_RIGHTSHOULDER)
+                    ao_weapons_cycle(1);
+                if (b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER)
+                    ao_weapons_cycle(-1);
+                if (k >= SDLK_1 && k <= SDLK_3)
+                    ao_weapons_select(k - SDLK_1);
+                if (k == SDLK_PAGEUP || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
                     mi = (mi + 1) % nmaps;
                     load_map(maps[mi]);
                 }
-                if (k == SDLK_PAGEDOWN || b == SDL_CONTROLLER_BUTTON_LEFTSHOULDER) {
+                if (k == SDLK_PAGEDOWN || b == SDL_CONTROLLER_BUTTON_DPAD_LEFT) {
                     mi = (mi + nmaps - 1) % nmaps;
                     load_map(maps[mi]);
                 }
@@ -307,6 +336,7 @@ int main(int argc, char **argv)
         float side = (ks[SDL_SCANCODE_D] ? 1.0f : 0.0f) - (ks[SDL_SCANCODE_A] ? 1.0f : 0.0f);
         float up = (ks[SDL_SCANCODE_E] ? 1.0f : 0.0f) - (ks[SDL_SCANCODE_Q] ? 1.0f : 0.0f);
         int run = ks[SDL_SCANCODE_LSHIFT];
+        int fire = mouse_fire || ks[SDL_SCANCODE_LCTRL];
         g_cam.yaw += ((ks[SDL_SCANCODE_RIGHT] ? 1.0f : 0.0f) - (ks[SDL_SCANCODE_LEFT] ? 1.0f : 0.0f)) * 2.2f * dt;
         g_cam.pitch += ((ks[SDL_SCANCODE_UP] ? 1.0f : 0.0f) - (ks[SDL_SCANCODE_DOWN] ? 1.0f : 0.0f)) * 1.6f * dt;
         if (pad) {
@@ -318,8 +348,10 @@ int main(int argc, char **argv)
             float zl = SDL_GameControllerGetAxis(pad, SDL_CONTROLLER_AXIS_TRIGGERLEFT) / 32767.0f;
             if (g_noclip)
                 up += zr - zl;
-            else
-                run |= zr > 0.5f;
+            else {
+                fire |= zr > 0.4f;
+                run |= zl > 0.5f;
+            }
         }
         if (jump)
             up = 1.0f;
@@ -334,6 +366,11 @@ int main(int argc, char **argv)
         g_cam.pos[0] = g_feet[0];
         g_cam.pos[1] = g_feet[1];
         g_cam.pos[2] = g_feet[2] + (g_noclip ? 0 : (g_crouch ? CROUCH_H - 8 : EYE_H));
+
+        ao_audio_listener(g_cam.pos, g_cam.yaw);
+        int np = ao_weapons_update(&g_level, g_cam.pos, g_cam.yaw, g_cam.pitch, fire && !g_noclip, dt, g_particles,
+                                   (int)(sizeof(g_particles) / sizeof(g_particles[0])));
+        ao_render_particles(g_particles, np);
 
         int w, h;
         SDL_GL_GetDrawableSize(win, &w, &h);
@@ -352,6 +389,8 @@ int main(int argc, char **argv)
             fps_t = now;
         }
     }
+    ao_weapons_stop();
+    ao_audio_shutdown();
     SDL_Quit();
     return 0;
 }

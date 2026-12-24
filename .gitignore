@@ -9,3 +9,5 @@ GRIDS/
 *.MPK
 *.PCX
 __pycache__/
+*.wav
+avp_sounds/

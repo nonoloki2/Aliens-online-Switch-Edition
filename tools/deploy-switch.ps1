@@ -1,4 +1,4 @@
-# Copia o aliens.nro e os dados originais para o cartão SD do Switch.
+﻿# Copia o aliens.nro e os dados originais para o cartão SD do Switch.
 #   .\deploy-switch.ps1 -Data "C:\...\ALIENS 221"
 # Cartão: volume com rótulo "SWITCH SD". Destino: \switch\aliens\aliens.nro e \switch\aliens\data\
 # Antes de sobrescrever, guarda o .nro e o log anteriores em Documents\AliensOnline-Switch-Build.
@@ -20,6 +20,7 @@ $stamp = Get-Date -Format 'yyyyMMdd_HHmm'
 if (Test-Path "$root\aliens.nro") { Copy-Item "$root\aliens.nro" "$bk\aliens_$stamp.nro" }
 if (Test-Path "$root\aliens_log.txt") { Copy-Item "$root\aliens_log.txt" "$bk\logs\aliens_log_$stamp.txt" }
 
+if (-not (Test-Path (Join-Path $Data 'avp_sounds\pulse_loop.wav'))) { Write-Warning 'avp_sounds\ ausente: rode tools\avp_sounds.py para os sons de arma do AvP' }
 # Dados: só o jogo principal (LegalCrime é outro jogo do mesmo pacote)
 robocopy $Data "$root\data" /E /XD LegalCrime /XF *.exe *.dll *.lnk *.log /NFL /NDL /NJH /NJS /NP | Out-Null
 if ($LASTEXITCODE -ge 8) { throw "robocopy falhou ($LASTEXITCODE)" }

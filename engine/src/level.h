@@ -72,4 +72,10 @@ int ao_cell_spaces(const AoLevel *lv, int x, int y, float lo[2], float hi[2]);
 /* Altura do piso sob (x,y) para um corpo em z (pés); devolve -1e9 se sólido. */
 float ao_floor_at(const AoLevel *lv, float x, float y, float z, float *ceil_out);
 
+/* Ponto (x, y do mapa, z altura) está no ar? */
+int ao_point_open(const AoLevel *lv, float x, float y, float z);
+
+/* Raio pelo mapa: distância até a primeira parede/piso/teto (ou maxd). hit recebe o ponto. */
+float ao_trace(const AoLevel *lv, const float *from, const float *dir, float maxd, float *hit);
+
 #endif

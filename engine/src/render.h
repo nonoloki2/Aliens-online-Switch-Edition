@@ -19,7 +19,19 @@ typedef struct {
     float fog_start, fog_end, fog_max;
 } AoRenderCfg;
 
+/* Partícula aditiva virada para a câmera (faíscas, chamas, clarão do cano). */
+typedef struct {
+    float pos[3];   /* x, y do mapa, z altura */
+    float size;     /* raio em unidades do mundo */
+    float r, g, b;  /* cor já multiplicada pela intensidade */
+    float soft;     /* 0 = disco duro, 1 = bem difuso */
+} AoParticle;
+
 int ao_render_init(int gles);
+/* Lista de partículas do próximo quadro (copiada). */
+void ao_render_particles(const AoParticle *p, int n);
+/* Clarão de tela inteira (ex.: disparo) somado antes do halo: rgb 0..1. */
+void ao_render_flash(float r, float g, float b);
 void ao_render_load_level(const AoLevel *lv);
 void ao_render_frame(const AoLevel *lv, const AoCamera *cam, const AoRenderCfg *cfg, int w, int h, unsigned time_ms);
 /* Lê a tela atual (após ao_render_frame) e grava BMP de 24 bits. */

@@ -15,6 +15,16 @@ static GLuint g_tex[AO_MAX_TEX][4];
 static int g_tex_alpha[AO_MAX_TEX];
 static GLuint g_white, g_sky;
 static float g_aniso = 1.0f;
+static GLuint g_prog_part, g_prog_flash, g_part_vao, g_part_vbo;
+
+#define MAX_PARTICLES 2048
+typedef struct {
+    float x, y, z, qx, qy, qs, r, g, b;
+} PartVert;
+static AoParticle g_parts[MAX_PARTICLES];
+static int g_nparts;
+static PartVert g_pverts[MAX_PARTICLES * 6];
+static float g_flash[3];
 
 typedef struct {
     GLuint fbo, color, depth;
@@ -45,6 +55,28 @@ static const char *FS_SCENE =
     "  float f=clamp((vDist-uFog.x)/(uFog.y-uFog.x),0.0,1.0)*uFog.z;\n"
     "  oColor=vec4(mix(c,uFogColor,f),1.0);\n"
     "}\n";
+
+static const char *VS_PART =
+    "layout(location=0) in vec3 aPos;\n"
+    "layout(location=1) in vec3 aQuad;\n"   /* xy = canto (-1..1), z = suavidade */
+    "layout(location=2) in vec3 aCol;\n"
+    "uniform mat4 uMVP; uniform vec3 uEye;\n"
+    "out vec3 vQuad; out vec3 vCol; out float vDist;\n"
+    "void main(){ vQuad=aQuad; vCol=aCol; vDist=length(aPos-uEye); gl_Position=uMVP*vec4(aPos,1.0); }\n";
+
+static const char *FS_PART =
+    "uniform vec3 uFog;\n"
+    "in vec3 vQuad; in vec3 vCol; in float vDist; out vec4 oColor;\n"
+    "void main(){\n"
+    "  float r2=dot(vQuad.xy,vQuad.xy); if(r2>1.0) discard;\n"
+    "  float a=mix(1.0-r2*r2, exp(-r2*3.5), vQuad.z);\n"
+    "  float f=1.0-clamp((vDist-uFog.x)/(uFog.y-uFog.x),0.0,1.0)*uFog.z;\n"
+    "  oColor=vec4(vCol*a*f,1.0);\n"
+    "}\n";
+
+static const char *FS_FLASH =
+    "uniform vec3 uCol; in vec2 vUV; in vec2 vNdc; out vec4 oColor;\n"
+    "void main(){ float v=1.0-0.55*dot(vNdc,vNdc); oColor=vec4(uCol*max(v,0.0),1.0); }\n";
 
 static const char *VS_FULL =
     "out vec2 vUV; out vec2 vNdc;\n"
@@ -320,7 +352,21 @@ int ao_render_init(int gles)
     g_prog_bright = program(VS_FULL, FS_BRIGHT);
     g_prog_blur = program(VS_FULL, FS_BLUR);
     g_prog_resolve = program(VS_FULL, FS_RESOLVE);
+    g_prog_part = program(VS_PART, FS_PART);
+    g_prog_flash = program(VS_FULL, FS_FLASH);
     glGenVertexArrays(1, &g_vao_empty);
+    glGenVertexArrays(1, &g_part_vao);
+    glBindVertexArray(g_part_vao);
+    glGenBuffers(1, &g_part_vbo);
+    glBindBuffer(GL_ARRAY_BUFFER, g_part_vbo);
+    glBufferData(GL_ARRAY_BUFFER, sizeof(g_pverts), NULL, GL_STREAM_DRAW);
+    glEnableVertexAttribArray(0);
+    glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(PartVert), (void *)offsetof(PartVert, x));
+    glEnableVertexAttribArray(1);
+    glVertexAttribPointer(1, 3, GL_FLOAT, GL_FALSE, sizeof(PartVert), (void *)offsetof(PartVert, qx));
+    glEnableVertexAttribArray(2);
+    glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(PartVert), (void *)offsetof(PartVert, r));
+    glBindVertexArray(0);
     uint8_t w[4] = {255, 255, 255, 255};
     g_white = upload(w, 1, 1, 1, 0);
     return 0;
@@ -367,6 +413,22 @@ void ao_render_load_level(const AoLevel *lv)
     if (g_sky)
         glDeleteTextures(1, &g_sky);
     g_sky = load_pcx_tex(&lv->pack, "BACKGRND.PCX", 1, NULL);
+}
+
+void ao_render_particles(const AoParticle *p, int n)
+{
+    if (n > MAX_PARTICLES)
+        n = MAX_PARTICLES;
+    if (n > 0)
+        memcpy(g_parts, p, sizeof(AoParticle) * n);
+    g_nparts = n > 0 ? n : 0;
+}
+
+void ao_render_flash(float r, float g, float b)
+{
+    g_flash[0] = r;
+    g_flash[1] = g;
+    g_flash[2] = b;
 }
 
 static void fullscreen(void)
@@ -436,8 +498,51 @@ void ao_render_frame(const AoLevel *lv, const AoCamera *cam, const AoRenderCfg *
             glBindVertexArray(g_level_vao[i]);
             glDrawArrays(GL_TRIANGLES, 0, g_level_count[i]);
         }
-    glDisable(GL_DEPTH_TEST);
     glDisable(GL_CULL_FACE);
+
+    /* partículas aditivas: testam profundidade, não escrevem */
+    if (g_nparts) {
+        static const float corner[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
+        int nv = 0;
+        for (int i = 0; i < g_nparts; i++) {
+            const AoParticle *p = &g_parts[i];
+            float gx = p->pos[0], gy = p->pos[2], gz = p->pos[1];
+            for (int c = 0; c < 6; c++) {
+                PartVert *v = &g_pverts[nv++];
+                float a = corner[c][0] * p->size, b = corner[c][1] * p->size;
+                v->x = gx + r[0] * a + u[0] * b;
+                v->y = gy + r[1] * a + u[1] * b;
+                v->z = gz + r[2] * a + u[2] * b;
+                v->qx = corner[c][0];
+                v->qy = corner[c][1];
+                v->qs = p->soft;
+                v->r = p->r;
+                v->g = p->g;
+                v->b = p->b;
+            }
+        }
+        glDepthMask(GL_FALSE);
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        glUseProgram(g_prog_part);
+        glUniformMatrix4fv(U(g_prog_part, "uMVP"), 1, GL_FALSE, mvp);
+        glUniform3f(U(g_prog_part, "uEye"), cam->pos[0], cam->pos[2], cam->pos[1]);
+        glUniform3f(U(g_prog_part, "uFog"), cfg->fog_start, cfg->fog_end, cfg->fog_max);
+        glBindVertexArray(g_part_vao);
+        glBindBuffer(GL_ARRAY_BUFFER, g_part_vbo);
+        glBufferSubData(GL_ARRAY_BUFFER, 0, (GLsizeiptr)nv * sizeof(PartVert), g_pverts);
+        glDrawArrays(GL_TRIANGLES, 0, nv);
+        glDepthMask(GL_TRUE);
+    }
+    glDisable(GL_DEPTH_TEST);
+    if (g_flash[0] + g_flash[1] + g_flash[2] > 0.001f) {
+        glEnable(GL_BLEND);
+        glBlendFunc(GL_ONE, GL_ONE);
+        glUseProgram(g_prog_flash);
+        glUniform3f(U(g_prog_flash, "uCol"), g_flash[0], g_flash[1], g_flash[2]);
+        fullscreen();
+    }
+    glDisable(GL_BLEND);
 
     /* 2. halo: passa-alta em 1/4 e desfoque separável */
     glBindFramebuffer(GL_FRAMEBUFFER, g_bloom_a.fbo);

@@ -87,6 +87,23 @@ INI. `[droppointNN] startx/starty` (célula) e `starta` (graus, 0 = norte, senti
 - **Moderno**: igual, sem o pontilhado de 16 bits, com supersample 1x e halo mais suave.
 - Céu: `BACKGRND.PCX` em projeção cilíndrica nas células com teto 32767.
 
+## Som e armas
+
+- `audio.c`: mixer próprio sobre SDL_audio, 48 kHz estéreo, 32 vozes, atenuação por distância e pan pelo ângulo do ouvinte, limitador suave.
+- `weapon.c`: pulse rifle M41A (11 tiros/s), smart gun M56 (13 tiros/s) e lança-chamas M240 (jato de partículas que sobe, bate na parede e vira fumaça). Os tiros são rastreados pela grade (`ao_trace`), com traçantes, faíscas e poeira no impacto, além do clarão do cano.
+- **Os sons dessas três armas são os do AvP (1999)**, a pedido do usuário. Os originais do Aliens Online foram descartados. `tools/avp_sounds.py` extrai do `fastfile/common.ffl` do AvP do usuário 10 sons para `<dados>/avp_sounds/`:
+  - pulse rifle: `pulse_start`, `pulse_loop`, `pulse_end` e `pulse_empty`;
+  - smart gun: `smart1` a `smart3`;
+  - lança-chamas: `flame_start`, `flame_loop` e `flame_end`.
+
+  O padrão é o do AvP: o início e o laço tocam enquanto o gatilho está apertado, e o fim toca ao soltar. A smart gun sorteia um dos três disparos e varia a altura em ±1 semitom. Os `.wav` não vão para o git, só para o cartão.
+
+```powershell
+py -I tools\avp_sounds.py <avp>\switch\src\avp\psndproj.h <avp>\fastfile\common.ffl "<ALIENS 221>\avp_sounds"
+```
+
+- Os sons originais (`SOUNDS/*.KDT`, cabeçalho "KSDT", contagem u16 e tabela de offsets u32, amostras comprimidas em 4 bits) ainda não foram decodificados.
+
 ## Plataformas
 
 | | PC (Windows) | Switch |
@@ -110,6 +127,7 @@ No Windows ARM64 use `GALLIUM_DRIVER=d3d12`. O llvmpipe do Mesa gera instruçõe
 ### Testar
 
 - `tools/shots.ps1 -Data ... -Out pasta -Map N -Cams "x,y,z,yaw,pitch","spawn,90"` gera capturas com o renderizador real e monta uma folha PNG.
+- `--fire <arma 0-2> <segundos>` junto com `--shot` segura o gatilho antes da captura (teste dos efeitos).
 - `AO_FULLBRIGHT=1` desliga a luz para conferir a geometria. `--nofog` e `--fov` ajudam na vista de cima.
 - `tools/deploy-switch.ps1 -Data ...` copia o `.nro` e os dados para o cartão "SWITCH SD", guarda o build e o log anteriores e confere o hash.
 
@@ -118,24 +136,26 @@ No Windows ARM64 use `GALLIUM_DRIVER=d3d12`. O llvmpipe do Mesa gera instruçõe
 | Ação | Switch | PC |
 | --- | --- | --- |
 | Andar / olhar | analógicos | WASD + mouse ou setas |
-| Correr | ZR | Shift |
+| Atirar | ZR | botão esquerdo / Ctrl |
+| Trocar de arma | L / R | 1, 2, 3 ou roda do mouse |
+| Correr | ZL | Shift |
 | Pular | B | Espaço |
 | Agachar (dutos) | clicar no L | C |
 | Voodoo/Moderno | Y | F1 |
 | Voo livre | X (ZR/ZL sobem/descem) | N (E/Q) |
-| Mapa anterior/próximo | L / R | PgDn / PgUp |
+| Mapa anterior/próximo | direcional ◀ / ▶ | PgDn / PgUp |
 | Gravar posição no log | − | P |
 | Sair | + | Esc |
 
 ## Estado e próximos passos
 
-Feito: leitura do MPAK, GRID, MISC, PCX e WORLD; os 7 mapas PCK renderizam; spawn nas descidas; colisão com os dois níveis; build PC e Switch.
+Feito: leitura do MPAK, GRID, MISC, PCX e WORLD; os 7 mapas PCK renderizam; spawn nas descidas; colisão com os dois níveis; build PC e Switch; áudio e as três armas do fuzileiro com os sons do AvP.
 
 Próximos passos:
 1. Primeiro teste no console: fps no portátil e na base, e o visual Voodoo.
 2. Portas e elevadores do `TRIGGER.DAT`; formas de piso/teto (f6/f10), que o terreno do GRID05 usa.
 3. Objetos do `OBJECTS.DAT` (barris, caixas, luminárias) e sprites/modelos dos personagens (`IMAGES/*.CIM`).
 4. Cor das luzes por tipo, coronas e halos vermelho/verde nas luzes de alerta.
-5. Sons (`SOUNDS/*.wav`, `*.KDT`) e música.
+5. Demais sons (`SOUNDS/*.KDT`) e música. As armas já usam os sons do AvP.
 6. GRID07 (`.MPK` com zlib).
 7. Integração com o protocolo de rede do Codex (fase 3 do plano).
