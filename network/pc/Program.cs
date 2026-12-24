@@ -5,14 +5,18 @@ using System.Net.Sockets;
 const int port = 32145;
 const byte ping = 1;
 const byte pong = 2;
+const byte discover = 3;
+const byte offer = 4;
 
-if (args is not [("host" or "probe"), var addressText] ||
+var discovery = args is ["discover"] or ["discover", _];
+var addressText = args is [_, var enteredAddress] ? enteredAddress : "255.255.255.255";
+if ((!discovery && args is not [("host" or "probe"), _]) ||
     !IPAddress.TryParse(addressText, out var address) ||
     address.AddressFamily != AddressFamily.InterNetwork ||
-    address.Equals(IPAddress.Any) || address.Equals(IPAddress.Broadcast) ||
-    address.GetAddressBytes()[0] >= 224)
+    (address.Equals(IPAddress.Any) && args[0] != "host") ||
+    (address.GetAddressBytes()[0] >= 224 && !(discovery && address.Equals(IPAddress.Broadcast))))
 {
-    Console.Error.WriteLine("Usage: LanProbe host|probe <IPv4 address>");
+    Console.Error.WriteLine("Usage: LanProbe host|probe <IPv4 address> | discover [broadcast IPv4]");
     return 2;
 }
 
@@ -26,39 +30,75 @@ try
         while (true)
         {
             var request = await host.ReceiveAsync();
-            if (!IsFrame(request.Buffer, ping))
+            if (IsFrame(request.Buffer, ping))
+                request.Buffer[5] = pong;
+            else if (IsFrame(request.Buffer, discover))
+                request.Buffer[5] = offer;
+            else
                 continue;
 
-            request.Buffer[5] = pong;
             await host.SendAsync(request.Buffer, request.RemoteEndPoint);
         }
     }
 
     using var client = new UdpClient(AddressFamily.InterNetwork);
-    client.Connect(endpoint);
-    byte[] requestFrame = [(byte)'L', (byte)'A', (byte)'N', (byte)'P', 1, ping, 0, 0, 0, 0, 0, 0];
+    client.EnableBroadcast = discovery;
+    if (!discovery)
+        client.Connect(endpoint);
+    byte[] requestFrame = [(byte)'L', (byte)'A', (byte)'N', (byte)'P', 1, discovery ? discover : ping, 0, 0, 0, 0, 0, 0];
     Random.Shared.NextBytes(requestFrame.AsSpan(8));
     using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(2));
     var start = Stopwatch.GetTimestamp();
-    await client.SendAsync(requestFrame, timeout.Token);
+    if (discovery)
+        await client.SendAsync(requestFrame, endpoint, timeout.Token);
+    else
+        await client.SendAsync(requestFrame, timeout.Token);
+    var hosts = new HashSet<IPAddress>();
     while (true)
     {
-        var reply = await client.ReceiveAsync(timeout.Token);
-        if (!IsFrame(reply.Buffer, pong) || !reply.Buffer.AsSpan(8).SequenceEqual(requestFrame.AsSpan(8)))
+        if (discovery && timeout.IsCancellationRequested)
+            return hosts.Count > 0 ? 0 : ReportTimeout();
+        UdpReceiveResult reply;
+        try
+        {
+            reply = await client.ReceiveAsync(timeout.Token);
+        }
+        catch (OperationCanceledException) when (discovery && hosts.Count > 0)
+        {
+            return 0;
+        }
+        catch (SocketException error) when (error.SocketErrorCode == SocketError.ConnectionReset)
+        {
+            // Windows can report an ICMP port-unreachable response on the UDP socket.
+            continue;
+        }
+        if (reply.RemoteEndPoint.Port != port || !IsFrame(reply.Buffer, discovery ? offer : pong) ||
+            !reply.Buffer.AsSpan(8).SequenceEqual(requestFrame.AsSpan(8)))
             continue;
 
+        if (discovery)
+        {
+            if (hosts.Add(reply.RemoteEndPoint.Address))
+                Console.WriteLine($"Host v1: {reply.RemoteEndPoint}");
+            continue;
+        }
         Console.WriteLine($"Echo v1 from {endpoint}: {Stopwatch.GetElapsedTime(start).TotalMilliseconds:F1} ms");
         return 0;
     }
 }
 catch (OperationCanceledException)
 {
-    Console.Error.WriteLine("No matching echo within 2 seconds.");
-    return 1;
+    return ReportTimeout();
 }
 catch (SocketException error)
 {
     Console.Error.WriteLine($"UDP error: {error.Message}");
+    return 1;
+}
+
+int ReportTimeout()
+{
+    Console.Error.WriteLine(discovery ? "No hosts found within 2 seconds." : "No matching echo within 2 seconds.");
     return 1;
 }
 
