@@ -14,6 +14,10 @@ make -C single-player
 
 Abra `single-player/build/relay-station.nro` no ambiente homebrew de teste. Use o direcional para mover, **B** para pausar ou retomar, **X** para reiniciar a área e **+** para sair. Colete os `R`, evite `^` e alcance a saída `E`. Use **A** para avançar após concluir uma área. Ao terminar a campanha, **Y** inicia outra.
 
+Ao avançar com **A**, o jogo salva o começo da próxima área e o total de movimentos já concluídos em `sdmc:/switch/relay-station/`. Ao reabrir, o jogo retoma nesse ponto com vida cheia e a área intacta. Os movimentos dentro da área ficam na sessão atual. **Y**, na tela final, salva o começo de uma nova campanha.
+
+O jogo alterna entre dois arquivos de checkpoint e usa o mais recente que passar na validação. Se não conseguir gravar no cartão, exibe uma mensagem e a sessão pode continuar.
+
 ## Aceite no Switch
 
 1. Confira se as paredes bloqueiam o movimento e se a saída continua fechada antes dos relés.
@@ -21,6 +25,7 @@ Abra `single-player/build/relay-station.nro` no ambiente homebrew de teste. Use 
 3. Entre no piso eletrificado e confira o indicador de vida. Use um medkit com vida abaixo do máximo. Se a vida zerar, pressione **X** para repetir a área.
 4. Pause com **B** e confirme que o direcional não move o jogador. Retome com **B**.
 5. Conclua Storm Array e confira o total de movimentos da campanha. Pressione **Y** e confirme que retornou à primeira área. Pressione **+** para retornar ao ambiente homebrew.
+6. Avance para Battery Hall com **A** e confirme que o checkpoint foi salvo. Faça alguns movimentos, saia com **+** e reabra o NRO. Confirme que começa em Battery Hall, com zero movimentos na área e vida cheia.
 
 ## Verificações no PC
 
@@ -33,5 +38,13 @@ clang -std=c17 -Wall -Wextra -Werror single-player/mission.c single-player/tests
 ```
 
 As 50 verificações passaram com LLVM MinGW ARM64 para Windows. O build devkitA64 também passou. O aceite no console físico continua pendente.
+
+Para verificar a persistência, use dois caminhos ainda vazios:
+
+```powershell
+clang -std=c17 -Wall -Wextra -Werror single-player/mission.c single-player/checkpoint.c single-player/tests/checkpoint_test.c -o single-player/build/checkpoint-test.exe
+$slots = New-Item -ItemType Directory -Path ('single-player/build/test-slots-' + [guid]::NewGuid().ToString('N'))
+./single-player/build/checkpoint-test.exe (Join-Path $slots.FullName 'a.bin') (Join-Path $slots.FullName 'b.bin')
+```
 
 `mission.c` contém estado e regras em C, e `main.c` adapta o direcional e a tela do Switch. O executável serve para validar o ciclo solo enquanto o motor separado evolui.

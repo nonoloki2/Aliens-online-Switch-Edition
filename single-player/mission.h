@@ -26,6 +26,7 @@ typedef struct {
 } Mission;
 
 void mission_start(Mission *mission);
+bool mission_resume(Mission *mission, unsigned stage, unsigned completed_moves);
 void mission_restart(Mission *mission);
 bool mission_advance(Mission *mission);
 bool mission_toggle_pause(Mission *mission);

@@ -72,6 +72,14 @@ void mission_start(Mission *mission)
     load_stage(mission, 0, 0);
 }
 
+bool mission_resume(Mission *mission, unsigned stage, unsigned completed_moves)
+{
+    if (stage >= mission_count || (stage == 0 && completed_moves != 0))
+        return false;
+    load_stage(mission, stage, completed_moves);
+    return true;
+}
+
 void mission_restart(Mission *mission)
 {
     load_stage(mission, mission->stage, mission->completed_moves);

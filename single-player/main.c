@@ -1,9 +1,22 @@
 #include <stdio.h>
 #include <switch.h>
+#include <sys/stat.h>
 
-#include "mission.h"
+#include "checkpoint.h"
 
-static void draw(const Mission *mission)
+static const char first_slot[] = "sdmc:/switch/relay-station/checkpoint-a.bin";
+static const char second_slot[] = "sdmc:/switch/relay-station/checkpoint-b.bin";
+
+static const char *save_progress(const Mission *mission)
+{
+    mkdir("sdmc:/switch", 0777);
+    mkdir("sdmc:/switch/relay-station", 0777);
+    return checkpoint_save(mission, first_slot, second_slot)
+        ? "Area checkpoint saved."
+        : "Could not save to the SD card. You can keep playing.";
+}
+
+static void draw(const Mission *mission, const char *progress_message)
 {
     consoleClear();
     printf("RELAY STATION  %u/%u  %s\n", mission->stage + 1, mission_count, mission_name(mission));
@@ -32,6 +45,8 @@ static void draw(const Mission *mission)
     else
         puts("\nR relay   D gate   M medkit   ^ hazard   E exit");
     puts("D-pad: move   B: pause   X: restart area   +: exit");
+    if (progress_message)
+        puts(progress_message);
     consoleUpdate(NULL);
 }
 
@@ -44,7 +59,9 @@ int main(void)
 
     Mission mission;
     mission_start(&mission);
-    draw(&mission);
+    const char *progress_message = checkpoint_restore(&mission, first_slot, second_slot)
+        ? "Continued from the saved area." : NULL;
+    draw(&mission, progress_message);
 
     while (appletMainLoop()) {
         padUpdate(&pad);
@@ -54,11 +71,13 @@ int main(void)
         if (pressed & HidNpadButton_X)
             mission_restart(&mission);
         else if ((pressed & HidNpadButton_Y) && mission.status == mission_complete &&
-                 mission.stage + 1 == mission_count)
+                 mission.stage + 1 == mission_count) {
             mission_start(&mission);
-        else if (pressed & HidNpadButton_A)
-            mission_advance(&mission);
-        else if (pressed & HidNpadButton_B)
+            progress_message = save_progress(&mission);
+        } else if (pressed & HidNpadButton_A) {
+            if (mission_advance(&mission))
+                progress_message = save_progress(&mission);
+        } else if (pressed & HidNpadButton_B)
             mission_toggle_pause(&mission);
         else if (pressed & HidNpadButton_Up)
             mission_move(&mission, 0, -1);
@@ -72,7 +91,7 @@ int main(void)
             consoleUpdate(NULL);
             continue;
         }
-        draw(&mission);
+        draw(&mission, progress_message);
     }
 
     consoleExit(NULL);
