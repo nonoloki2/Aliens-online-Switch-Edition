@@ -65,9 +65,15 @@ static const WeaponDef DEF[AO_WPN_COUNT] = {
     {"Pulse rifle M41A", 1.0f / 11.0f, 0.020f, 4000.0f},
     {"Smart gun M56", 1.0f / 13.0f, 0.012f, 4000.0f},
     {"Lança-chamas M240", 1.0f / 60.0f, 0.10f, 420.0f},
-    {"Shotgun", SG_TICK * (SG_STEPS - 1), 0.075f, 2600.0f},
+    {"Shotgun", SG_TICK * (SG_STEPS - 1), 0.0f, 4000.0f},
 };
-#define SG_PELLETS 8
+/* Valores do Alien Trilogy (levantados do executável pelo AlienTrilogyResurrection):
+ * o projétil se parte em 8 fragmentos no impacto; dano 160 na primeira metade do
+ * voo e 80 na segunda; atravessa e acerta todas as criaturas no caminho, com caixa
+ * de acerto dobrada. O dano entra quando houver aliens. */
+#define SG_FRAGMENTS 8
+#define SG_DAMAGE_FRESH 160
+#define SG_DAMAGE_DECAYED 80
 
 /* ---- efeitos ---- */
 typedef struct {
@@ -249,14 +255,16 @@ static void muzzle(const float *eye, float yaw, float pitch, float m[3])
     m[2] = eye[2] + f[2] * 34 - 9;
 }
 
-static void hitscan(const AoLevel *lv, const float *eye, float yaw, float pitch, float spread, float range, int smart)
+/* nsparks < 0 = quantidade padrão; tracer = desenhar o traço do projétil */
+static void hitscan_ex(const AoLevel *lv, const float *eye, float yaw, float pitch, float spread, float range, int smart,
+                       int tracer, int nsparks)
 {
     float d[3], hit[3], m[3];
     dir_from(yaw, pitch, spread, d);
     float t = ao_trace(lv, eye, d, range, hit);
     muzzle(eye, yaw, pitch, m);
     /* traçante */
-    Fx *tr = spawn(3);
+    Fx *tr = tracer ? spawn(3) : NULL;
     if (tr) {
         memcpy(tr->p, m, sizeof(m));
         float speed = 9000.0f;
@@ -269,7 +277,7 @@ static void hitscan(const AoLevel *lv, const float *eye, float yaw, float pitch,
     if (t >= range)
         return;
     /* faíscas no impacto, voltando um pouco para fora da parede */
-    int n = 5 + rand() % 4;
+    int n = nsparks >= 0 ? nsparks : 5 + rand() % 4;
     for (int i = 0; i < n; i++) {
         Fx *f = spawn(0);
         if (!f)
@@ -291,6 +299,11 @@ static void hitscan(const AoLevel *lv, const float *eye, float yaw, float pitch,
         puff->size = 4.0f;
         puff->grow = 18.0f;
     }
+}
+
+static void hitscan(const AoLevel *lv, const float *eye, float yaw, float pitch, float spread, float range, int smart)
+{
+    hitscan_ex(lv, eye, yaw, pitch, spread, range, smart, 1, -1);
 }
 
 static void flame_burst(const float *eye, float yaw, float pitch)
@@ -363,6 +376,7 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
         g_cool -= dt;
     if (g_raise > 0)
         g_raise -= dt / 0.35f;
+    const int pressed = trigger && !g_held && g_cool <= 0;
     if (trigger && !g_held && g_cool <= 0) {
         g_held = 1;
         trigger_down();
@@ -385,7 +399,9 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
     } else {
         pitch_timer = 0.125f;
     }
-    /* shotgun: um tiro por ciclo (clarão, depois o pump); segurando, repete */
+    /* shotgun como no Alien Trilogy: dispara ao APERTAR (segurar não repete) e só
+     * parada, então a própria animação dita a cadência; um projétil por tiro, sem
+     * traço desenhado, que se parte em 8 fragmentos onde bate */
     if (g_sg_t >= 0) {
         float prev = g_sg_t;
         g_sg_t += dt;
@@ -396,9 +412,8 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
             g_sg_t = -1.0f;
     }
     if (g_cur == AO_WPN_SHOTGUN) {
-        if (g_held && g_sg_t < 0 && g_cool <= 0) {
-            for (int i = 0; i < SG_PELLETS; i++)
-                hitscan(lv, eye, yaw, pitch, w->spread, w->range, 0);
+        if (pressed && g_sg_t < 0) {
+            hitscan_ex(lv, eye, yaw, pitch, 0.0f, w->range, 0, 0, SG_FRAGMENTS);
             ao_sound_play(g_snd[S_SG_FIRE], 0, 1.0f, 1.0f, NULL);
             g_sg_t = 0.0f;
             g_flash = 1.0f;
