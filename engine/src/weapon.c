@@ -51,7 +51,9 @@ static float g_raise;   /* 1 -> 0 durante a animação de sacar */
  * 0,1,2,3,4,3,2 da seção 1. Deslocamentos do canto superior esquerdo em relação
  * ao ponto de apoio (centro, embaixo), em pixels da tela original de 320x200. */
 #define SG_STEPS 8
-#define SG_TICK 0.13f       /* duração de cada passo do disparo */
+/* duração de cada passo do disparo, como no original: a arma anda uma vez a cada
+ * 2 interrupções do relógio de 1193182/17109 Hz (34,87 Hz) e cada quadro dura 2 */
+#define SG_TICK (2.0f * 2.0f * 17109.0f / 1193182.0f)
 #define SG_PUMP_STEP 4      /* o som do pump entra neste passo */
 static const int SG_IDLE_DIM[1][2] = {{84, 80}};
 static const int SG_FIRE_DIM[5][2] = {{72, 104}, {76, 92}, {72, 84}, {64, 84}, {76, 92}};
