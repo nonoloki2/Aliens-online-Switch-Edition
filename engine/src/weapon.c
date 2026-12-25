@@ -41,7 +41,7 @@ static const char *OV_FILE[AO_WPN_COUNT][OV_MAX] = {
     {"Rifle1.pcx", "Rifle 2.pcx", "RIFLE6.PCX", "RIFLE5.PCX", "RIFLE4.PCX", "RIFLE3.PCX"},
     {"SMART1.PCX", "SMART2.PCX", "SMART7.PCX", "SMART6.PCX", "SMART5.PCX", "SMART4.PCX", "SMART3.PCX"},
     {"LAUNCH1.PCX", "LAUNCH2.PCX", "LAUNCH7.PCX", "LAUNCH6.PCX", "LAUNCH5.PCX", "LAUNCH4.PCX", "LAUNCH3.PCX"},
-    {"SHOTGUN0.PCX", "SHOTGUN1.PCX"},   /* só se faltar o Alien Trilogy */
+    {NULL},   /* shotgun: só a do Alien Trilogy (a do Aliens Online foi substituída) */
 };
 static int g_ov[AO_WPN_COUNT][OV_MAX], g_nov[AO_WPN_COUNT];
 static float g_raise;   /* 1 -> 0 durante a animação de sacar */
@@ -132,9 +132,9 @@ void ao_weapons_init_view(void)
         if (g_sg_img[i] < 0)
             g_sg_ok = 0;
     if (!g_sg_ok)
-        ao_log("arma na tela: shotgun do Alien Trilogy ausente (%s), usando a do jogo", path);
+        ao_log("ERRO arma na tela: shotgun do Alien Trilogy não encontrada em %s", path);
     ao_log("arma na tela: %d/%d/%d quadros, shotgun %s", g_nov[0], g_nov[1], g_nov[2],
-           g_sg_ok ? "do Alien Trilogy" : "do Aliens Online");
+           g_sg_ok ? "ok" : "AUSENTE");
     g_raise = 1.0f;
 }
 
@@ -158,8 +158,9 @@ static void draw_shotgun_at(float moving, float t)
 /* Desenha a arma atual. moving = 0..1 (balanço ao andar), t = tempo em segundos. */
 void ao_weapons_draw(float moving, float t)
 {
-    if (g_cur == AO_WPN_SHOTGUN && g_sg_ok) {
-        draw_shotgun_at(moving, t);
+    if (g_cur == AO_WPN_SHOTGUN) {
+        if (g_sg_ok)
+            draw_shotgun_at(moving, t);
         return;
     }
     int w = g_cur, n = g_nov[w];
