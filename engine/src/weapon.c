@@ -31,6 +31,17 @@ typedef struct {
     float range;
 } WeaponDef;
 
+/* Arma na tela com as imagens do próprio jogo (<dados>/OVERLAYS): quadro 0 parada,
+ * 1 disparando, e os demais a animação de sacar (do mais baixo/perto ao mais alto). */
+#define OV_MAX 8
+static const char *OV_FILE[AO_WPN_COUNT][OV_MAX] = {
+    {"Rifle1.pcx", "Rifle 2.pcx", "RIFLE6.PCX", "RIFLE5.PCX", "RIFLE4.PCX", "RIFLE3.PCX"},
+    {"SMART1.PCX", "SMART2.PCX", "SMART7.PCX", "SMART6.PCX", "SMART5.PCX", "SMART4.PCX", "SMART3.PCX"},
+    {"LAUNCH1.PCX", "LAUNCH2.PCX", "LAUNCH7.PCX", "LAUNCH6.PCX", "LAUNCH5.PCX", "LAUNCH4.PCX", "LAUNCH3.PCX"},
+};
+static int g_ov[AO_WPN_COUNT][OV_MAX], g_nov[AO_WPN_COUNT];
+static float g_raise;   /* 1 -> 0 durante a animação de sacar */
+
 static const WeaponDef DEF[AO_WPN_COUNT] = {
     {"Pulse rifle M41A", 1.0f / 11.0f, 0.020f, 4000.0f},
     {"Smart gun M56", 1.0f / 13.0f, 0.012f, 4000.0f},
@@ -71,6 +82,49 @@ void ao_weapons_init(void)
     ao_log("armas: %d de %d sons do AvP carregados", ok, S_COUNT);
 }
 
+void ao_weapons_init_view(void)
+{
+    char path[640];
+    for (int w = 0; w < AO_WPN_COUNT; w++) {
+        g_nov[w] = 0;
+        for (int i = 0; i < OV_MAX && OV_FILE[w][i]; i++) {
+            snprintf(path, sizeof(path), "%s/OVERLAYS/%s", g_datadir, OV_FILE[w][i]);
+            int id = ao_render_overlay_load(path);
+            if (id < 0)
+                break;
+            g_ov[w][g_nov[w]++] = id;
+        }
+    }
+    ao_log("arma na tela: %d/%d/%d quadros", g_nov[0], g_nov[1], g_nov[2]);
+    g_raise = 1.0f;
+}
+
+/* Desenha a arma atual. moving = 0..1 (balanço ao andar), t = tempo em segundos. */
+void ao_weapons_draw(float moving, float t)
+{
+    int w = g_cur, n = g_nov[w];
+    if (n < 1)
+        return;
+    int frame = 0;
+    if (g_raise > 0 && n > 2) {
+        int k = (int)((1.0f - g_raise) * (n - 2));
+        frame = 2 + (k < n - 2 ? k : n - 3);
+    } else if (g_flash > 0.35f && n > 1 && w != AO_WPN_FLAME) {
+        frame = 1;
+    } else if (g_held && w == AO_WPN_FLAME && n > 1) {
+        frame = ((int)(t * 20.0f) & 1);   /* chama tremulando */
+    }
+    int id = g_ov[w][frame], iw, ih, w0, h0;
+    ao_render_overlay_size(id, &iw, &ih);
+    ao_render_overlay_size(g_ov[w][0], &w0, &h0);
+    const float s = 1.7f;
+    /* canto direito da arma parada fixo; o cano aponta para o centro da tela */
+    float right = 330.0f + w0 * s;
+    float bx = sinf(t * 6.0f) * 6.0f * moving, by = -fabsf(cosf(t * 6.0f)) * 5.0f * moving;
+    float kick = g_kick > 0 ? g_kick * 4.0f : 0.0f;
+    ao_render_overlay(id, right - iw * s + bx + kick, by - kick, s, 1.0f, 1.0f, 1.0f);
+}
+
 void ao_sfx_alien_death(const float *pos)
 {
     /* um pouco de variação para os gritos não soarem idênticos (±1 semitom) */
@@ -97,7 +151,8 @@ void ao_weapons_select(int id)
     g_loop_h = 0;
     g_held = 0;
     g_cur = id;
-    g_cool = 0.25f;   /* tempo de troca */
+    g_cool = 0.35f;   /* tempo de troca */
+    g_raise = 1.0f;
     ao_log("arma: %s", DEF[id].name);
 }
 
@@ -244,6 +299,8 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
     const WeaponDef *w = &DEF[g_cur];
     if (g_cool > 0)
         g_cool -= dt;
+    if (g_raise > 0)
+        g_raise -= dt / 0.35f;
     if (trigger && !g_held && g_cool <= 0) {
         g_held = 1;
         trigger_down();

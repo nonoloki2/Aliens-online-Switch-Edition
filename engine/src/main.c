@@ -226,6 +226,7 @@ int main(int argc, char **argv)
     SDL_GL_SetSwapInterval(1);
     ao_render_init(gles);
     ao_render_cfg_default(&g_cfg, look);
+    ao_weapons_init_view();
 
     int maps[16];
     int nmaps = count_maps(maps);
@@ -269,6 +270,7 @@ int main(int argc, char **argv)
                 np = ao_weapons_update(&g_level, g_cam.pos, g_cam.yaw, g_cam.pitch, s > 15, 1.0f / 60.0f, g_particles,
                                        (int)(sizeof(g_particles) / sizeof(g_particles[0])));
             ao_render_particles(g_particles, np);
+            ao_weapons_draw(0, 0);
             ao_log("teste de disparo: %s, %d partículas", ao_weapons_name(fire_wpn), np);
         }
         ao_render_frame(&g_level, &g_cam, &g_cfg, w, h, 0);
@@ -395,6 +397,12 @@ int main(int argc, char **argv)
         int np = ao_weapons_update(&g_level, g_cam.pos, g_cam.yaw, g_cam.pitch, fire && !g_noclip, dt, g_particles,
                                    (int)(sizeof(g_particles) / sizeof(g_particles[0])));
         ao_render_particles(g_particles, np);
+        {
+            static float bob;
+            float target = g_noclip ? 0.0f : (len > 0.1f ? (run ? 1.0f : 0.6f) : 0.0f);
+            bob += (target - bob) * (dt * 8.0f > 1.0f ? 1.0f : dt * 8.0f);
+            ao_weapons_draw(bob, now / 1000.0f);
+        }
 
         int w, h;
         SDL_GL_GetDrawableSize(win, &w, &h);

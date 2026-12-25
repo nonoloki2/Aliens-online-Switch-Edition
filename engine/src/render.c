@@ -36,6 +36,14 @@ static int g_nparts;
 static PartVert g_pverts[MAX_PARTICLES * 6];
 static float g_flash[3];
 
+#define MAX_OVERLAYS 64
+#define MAX_HUD 4
+static GLuint g_prog_hud;
+static struct { GLuint tex; int w, h; } g_ov[MAX_OVERLAYS];
+static int g_nov;
+static struct { int id; float x, y, scale, tint[3]; } g_hud[MAX_HUD];
+static int g_nhud;
+
 typedef struct {
     GLuint fbo, color, depth;
     int w, h;
@@ -87,6 +95,18 @@ static const char *FS_PART =
 static const char *FS_FLASH =
     "uniform vec3 uCol; in vec2 vUV; in vec2 vNdc; out vec4 oColor;\n"
     "void main(){ float v=1.0-0.55*dot(vNdc,vNdc); oColor=vec4(uCol*max(v,0.0),1.0); }\n";
+
+/* arma em primeira pessoa: retângulo em NDC, textura com cor-chave já virada em alfa */
+static const char *VS_HUD =
+    "uniform vec4 uRect;\n"
+    "out vec2 vUV;\n"
+    "void main(){ vec2 p=vec2(float(gl_VertexID&1),float((gl_VertexID>>1)&1)); vUV=vec2(p.x,1.0-p.y);\n"
+    "  gl_Position=vec4(mix(uRect.xy,uRect.zw,p),0.0,1.0); }\n";
+
+static const char *FS_HUD =
+    "uniform sampler2D uTex; uniform vec3 uTint;\n"
+    "in vec2 vUV; out vec4 oColor;\n"
+    "void main(){ vec4 t=texture(uTex,vUV); if(t.a<0.5) discard; oColor=vec4(t.rgb*uTint,1.0); }\n";
 
 static const char *VS_FULL =
     "out vec2 vUV; out vec2 vNdc;\n"
@@ -364,6 +384,7 @@ int ao_render_init(int gles)
     g_prog_resolve = program(VS_FULL, FS_RESOLVE);
     g_prog_part = program(VS_PART, FS_PART);
     g_prog_flash = program(VS_FULL, FS_FLASH);
+    g_prog_hud = program(VS_HUD, FS_HUD);
     glGenVertexArrays(1, &g_vao_empty);
     glGenVertexArrays(1, &g_part_vao);
     glBindVertexArray(g_part_vao);
@@ -482,6 +503,60 @@ void ao_render_flash(float r, float g, float b)
     g_flash[0] = r;
     g_flash[1] = g;
     g_flash[2] = b;
+}
+
+int ao_render_overlay_load(const char *path)
+{
+    if (g_nov >= MAX_OVERLAYS)
+        return -1;
+    size_t sz;
+    uint8_t *d = ao_read_file(path, &sz);
+    AoPcx img;
+    if (!d || ao_pcx_decode(&img, d, sz) != 0) {
+        free(d);
+        ao_log("arma na tela: imagem ausente %s", path);
+        return -1;
+    }
+    free(d);
+    /* nas imagens de arma do jogo o fundo é o índice 0 (preto) */
+    size_t n = (size_t)img.w * img.h;
+    uint8_t *rgba = malloc(n * 4);
+    for (size_t i = 0; i < n; i++) {
+        const uint8_t *c = img.pal + img.pixels[i] * 3;
+        int key = img.pixels[i] == 0;
+        rgba[i * 4 + 0] = key ? 0 : c[0];
+        rgba[i * 4 + 1] = key ? 0 : c[1];
+        rgba[i * 4 + 2] = key ? 0 : c[2];
+        rgba[i * 4 + 3] = key ? 0 : 255;
+    }
+    dilate(rgba, img.w, img.h);
+    int id = g_nov++;
+    g_ov[id].tex = upload(rgba, img.w, img.h, 0, 0);
+    g_ov[id].w = img.w;
+    g_ov[id].h = img.h;
+    free(rgba);
+    ao_pcx_free(&img);
+    return id;
+}
+
+void ao_render_overlay_size(int id, int *w, int *h)
+{
+    *w = id >= 0 && id < g_nov ? g_ov[id].w : 0;
+    *h = id >= 0 && id < g_nov ? g_ov[id].h : 0;
+}
+
+void ao_render_overlay(int id, float x, float y, float scale, float r, float g, float b)
+{
+    if (id < 0 || id >= g_nov || g_nhud >= MAX_HUD)
+        return;
+    g_hud[g_nhud].id = id;
+    g_hud[g_nhud].x = x;
+    g_hud[g_nhud].y = y;
+    g_hud[g_nhud].scale = scale;
+    g_hud[g_nhud].tint[0] = r;
+    g_hud[g_nhud].tint[1] = g;
+    g_hud[g_nhud].tint[2] = b;
+    g_nhud++;
 }
 
 static void fullscreen(void)
@@ -639,6 +714,26 @@ void ao_render_frame(const AoLevel *lv, const AoCamera *cam, const AoRenderCfg *
         fullscreen();
     }
     glDisable(GL_BLEND);
+
+    /* arma em primeira pessoa (tela virtual de 640x480, origem embaixo à esquerda,
+     * centralizada na horizontal para telas mais largas). Entra antes do halo e do
+     * pontilhado, como tudo no modo Voodoo. */
+    if (g_nhud) {
+        glUseProgram(g_prog_hud);
+        glUniform1i(U(g_prog_hud, "uTex"), 0);
+        glBindVertexArray(g_vao_empty);
+        float vw = 480.0f * aspect, xoff = (vw - 640.0f) * 0.5f;
+        for (int i = 0; i < g_nhud; i++) {
+            const int id = g_hud[i].id;
+            float x0 = g_hud[i].x + xoff, y0 = g_hud[i].y;
+            float x1 = x0 + g_ov[id].w * g_hud[i].scale, y1 = y0 + g_ov[id].h * g_hud[i].scale;
+            glUniform4f(U(g_prog_hud, "uRect"), x0 / vw * 2 - 1, y0 / 480.0f * 2 - 1, x1 / vw * 2 - 1, y1 / 480.0f * 2 - 1);
+            glUniform3f(U(g_prog_hud, "uTint"), g_hud[i].tint[0], g_hud[i].tint[1], g_hud[i].tint[2]);
+            glBindTexture(GL_TEXTURE_2D, g_ov[id].tex);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
+        g_nhud = 0;
+    }
 
     /* 2. halo: passa-alta em 1/4 e desfoque separável */
     glBindFramebuffer(GL_FRAMEBUFFER, g_bloom_a.fbo);

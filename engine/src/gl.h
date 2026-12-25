@@ -29,6 +29,7 @@ typedef ptrdiff_t GLintptr;
 #define GL_DEPTH_BUFFER_BIT 0x00000100
 #define GL_COLOR_BUFFER_BIT 0x00004000
 #define GL_TRIANGLES 0x0004
+#define GL_TRIANGLE_STRIP 0x0005
 #define GL_LEQUAL 0x0203
 #define GL_LESS 0x0201
 #define GL_SRC_ALPHA 0x0302

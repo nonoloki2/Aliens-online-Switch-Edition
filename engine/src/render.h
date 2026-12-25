@@ -37,6 +37,12 @@ void ao_render_frame(const AoLevel *lv, const AoCamera *cam, const AoRenderCfg *
 /* Lê a tela atual (após ao_render_frame) e grava BMP de 24 bits. */
 int ao_render_screenshot(const char *path, int w, int h);
 void ao_render_cfg_default(AoRenderCfg *cfg, AoLook look);
+/* Arma em primeira pessoa: imagem PCX (fundo = índice 0). Devolve id ou -1. */
+int ao_render_overlay_load(const char *path);
+void ao_render_overlay_size(int id, int *w, int *h);
+/* Enfileira para o próximo quadro: x, y = canto inferior esquerdo numa tela virtual
+ * de 640x480 (centrada na horizontal), escala, e cor multiplicada (luz do local). */
+void ao_render_overlay(int id, float x, float y, float scale, float r, float g, float b);
 /* Triângulos do cenário desenhados no último quadro (após o descarte). */
 int ao_render_stat_tris(void);
 
