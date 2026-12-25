@@ -24,10 +24,6 @@ static const char *SND_FILE[S_COUNT] = {
 };
 static AoSound *g_snd[S_COUNT];
 
-/* afinação por arma (semitons) e o multiplicador de velocidade correspondente */
-static int g_tune[AO_WPN_COUNT];
-static float tune_rate(int w) { return powf(2.0f, g_tune[w] / 12.0f); }
-
 typedef struct {
     const char *name;
     float interval;   /* segundos entre disparos (lança-chamas: entre jatos de partículas) */
@@ -213,20 +209,19 @@ static void smart_sound_tick(void)
         r = (r + 1) % 3;
     g_smart_last = r;
     float semis = ((rand() & 255) - 128) / 128.0f;
-    g_smart_h = ao_sound_play(g_snd[S_SMART1 + r], 0, 1.0f, powf(2.0f, semis / 12.0f) * tune_rate(AO_WPN_SMART), NULL);
+    g_smart_h = ao_sound_play(g_snd[S_SMART1 + r], 0, 1.0f, powf(2.0f, semis / 12.0f), NULL);
 }
 
 static void trigger_down(void)
 {
-    float t = tune_rate(g_cur);
     switch (g_cur) {
     case AO_WPN_PULSE:
-        ao_sound_play(g_snd[S_PULSE_START], 0, 1.0f, t, NULL);
-        g_loop_h = ao_sound_play(g_snd[S_PULSE_LOOP], AO_SND_LOOP, 1.0f, t, NULL);
+        ao_sound_play(g_snd[S_PULSE_START], 0, 1.0f, 1.0f, NULL);
+        g_loop_h = ao_sound_play(g_snd[S_PULSE_LOOP], AO_SND_LOOP, 1.0f, 1.0f, NULL);
         break;
     case AO_WPN_FLAME:
-        ao_sound_play(g_snd[S_FLAME_START], 0, 1.0f, t, NULL);
-        g_loop_h = ao_sound_play(g_snd[S_FLAME_LOOP], AO_SND_LOOP, 1.0f, t, NULL);
+        ao_sound_play(g_snd[S_FLAME_START], 0, 1.0f, 1.0f, NULL);
+        g_loop_h = ao_sound_play(g_snd[S_FLAME_LOOP], AO_SND_LOOP, 1.0f, 1.0f, NULL);
         break;
     default:
         break;
@@ -235,51 +230,12 @@ static void trigger_down(void)
 
 static void trigger_up(void)
 {
-    float t = tune_rate(g_cur);
     ao_sound_stop(g_loop_h);
     g_loop_h = 0;
     if (g_cur == AO_WPN_PULSE)
-        ao_sound_play(g_snd[S_PULSE_END], 0, 1.0f, t, NULL);
+        ao_sound_play(g_snd[S_PULSE_END], 0, 1.0f, 1.0f, NULL);
     else if (g_cur == AO_WPN_FLAME)
-        ao_sound_play(g_snd[S_FLAME_END], 0, 1.0f, t, NULL);
-}
-
-static const char *TUNE_KEY[AO_WPN_COUNT] = {"pulse", "smart", "flame"};
-
-void ao_weapons_tune_load(const char *path)
-{
-    FILE *f = fopen(path, "r");
-    if (!f)
-        return;
-    char k[32];
-    int v;
-    while (fscanf(f, "%31s %d", k, &v) == 2)
-        for (int w = 0; w < AO_WPN_COUNT; w++)
-            if (!strcmp(k, TUNE_KEY[w]) && v >= -12 && v <= 12)
-                g_tune[w] = v;
-    fclose(f);
-    ao_log("afinação: pulse %+d, smart %+d, flame %+d semitons", g_tune[0], g_tune[1], g_tune[2]);
-}
-
-void ao_weapons_tune(int dir, const char *path)
-{
-    int v = g_tune[g_cur] + dir;
-    if (v < -12 || v > 12)
-        return;
-    g_tune[g_cur] = v;
-    FILE *f = fopen(path, "w");
-    if (f) {
-        for (int w = 0; w < AO_WPN_COUNT; w++)
-            fprintf(f, "%s %d\n", TUNE_KEY[w], g_tune[w]);
-        fclose(f);
-    }
-    ao_log("afinação: %s %+d semitons", DEF[g_cur].name, v);
-    /* amostra do som na nova altura */
-    if (!g_held) {
-        float t = tune_rate(g_cur);
-        AoSound *s = g_cur == AO_WPN_PULSE ? g_snd[S_PULSE_START] : g_cur == AO_WPN_SMART ? g_snd[S_SMART1] : g_snd[S_FLAME_START];
-        ao_sound_play(s, 0, 1.0f, t, NULL);
-    }
+        ao_sound_play(g_snd[S_FLAME_END], 0, 1.0f, 1.0f, NULL);
 }
 
 int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitch, int trigger, float dt,
@@ -305,7 +261,7 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
         pitch_timer -= dt;
         if (pitch_timer <= 0) {
             pitch_timer = 0.125f;
-            ao_sound_set_rate(g_loop_h, powf(2.0f, ((rand() & 63) - 32) / 1536.0f) * tune_rate(AO_WPN_PULSE));
+            ao_sound_set_rate(g_loop_h, powf(2.0f, ((rand() & 63) - 32) / 1536.0f));
         }
     } else {
         pitch_timer = 0.125f;
