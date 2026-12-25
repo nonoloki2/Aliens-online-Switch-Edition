@@ -32,6 +32,10 @@ typedef struct {
     float interval;   /* segundos entre disparos (lança-chamas: entre jatos de partículas) */
     float spread;     /* radianos */
     float range;
+    float mag;        /* munição por pente/tanque (0 = sem pente) */
+    float use;        /* gasto por segundo segurando (lança-chamas); 0 = 1 por disparo */
+    float reload;     /* segundos de recarga */
+    float swap;       /* segundos para sacar */
 } WeaponDef;
 
 /* Arma na tela com as imagens do próprio jogo (<dados>/OVERLAYS): quadro 0 parada,
@@ -63,12 +67,18 @@ static const signed char SG_OFF[SG_STEPS][2] = {
 static int g_sg_img[6], g_sg_ok;
 static float g_sg_t = -1.0f;   /* tempo desde o disparo; < 0 = parada */
 
+/* Cadência, pente, recarga e troca: TemplateWeapon/TemplateAmmo do AvP do usuário
+ * (equipmnt.c, build do Switch: smart gun 800 e tanque 1200 a pedido dele).
+ * Os tempos do AvP são taxas 16.16: 65536 = 1 s, 65536*8 = 1/8 s. A shotgun segue
+ * o Alien Trilogy, que não tem pente nem recarga. */
 static const WeaponDef DEF[AO_WPN_COUNT] = {
-    {"Pulse rifle M41A", 1.0f / 11.0f, 0.020f, 4000.0f},
-    {"Smart gun M56", 1.0f / 13.0f, 0.012f, 4000.0f},
-    {"Lança-chamas M240", 1.0f / 60.0f, 0.0f, 12.0f * 52.0f / 1.6f},
-    {"Shotgun", SG_TICK * (SG_STEPS - 1), 0.0f, 4000.0f},
+    {"Pulse rifle M41A", 60.0f / 1000.0f, 0.020f, 4000.0f, 99, 0, 1.0f, 1.0f / 8.0f},
+    {"Smart gun M56", 1.0f / 50.0f, 0.012f, 4000.0f, 800, 0, 1.0f, 1.0f / 4.0f},
+    {"Lança-chamas M240", 1.0f / 60.0f, 0.0f, 12.0f * 52.0f / 1.6f, 1200, 15.0f, 1.0f, 1.0f},
+    {"Shotgun", SG_TICK * (SG_STEPS - 1), 0.0f, 4000.0f, 0, 0, 0, 0.35f},
 };
+static float g_ammo[AO_WPN_COUNT] = {99, 800, 1200, 0};
+static float g_reload;   /* > 0 = recarregando */
 /* Valores do Alien Trilogy (levantados do executável pelo AlienTrilogyResurrection):
  * o projétil se parte em 8 fragmentos no impacto; dano 160 na primeira metade do
  * voo e 80 na segunda; atravessa e acerta todas as criaturas no caminho, com caixa
@@ -221,8 +231,9 @@ void ao_weapons_select(int id)
     g_held = 0;
     g_cur = id;
     g_sg_t = -1.0f;
-    g_cool = 0.35f;   /* tempo de troca */
+    g_cool = DEF[id].swap;   /* tempo de sacar do AvP */
     g_raise = 1.0f;
+    g_reload = 0;
     ao_log("arma: %s", DEF[id].name);
 }
 
@@ -385,7 +396,16 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
     if (g_cool > 0)
         g_cool -= dt;
     if (g_raise > 0)
-        g_raise -= dt / 0.35f;
+        g_raise -= dt / w->swap;
+    /* recarga: no AvP o fuzileiro recarrega sozinho quando o pente acaba */
+    if (g_reload > 0) {
+        g_reload -= dt;
+        if (g_reload <= 0) {
+            g_reload = 0;
+            g_ammo[g_cur] = w->mag;
+        }
+        trigger = 0;
+    }
     const int pressed = trigger && !g_held && g_cool <= 0;
     if (trigger && !g_held && g_cool <= 0) {
         g_held = 1;
@@ -432,6 +452,18 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
     } else if (g_held) {
         while (g_cool <= 0) {
             g_cool += w->interval;
+            float cost = w->use > 0 ? w->use * w->interval : 1.0f;
+            if (g_ammo[g_cur] < cost) {
+                /* pente vazio: solta o gatilho e recarrega */
+                g_held = 0;
+                trigger_up();
+                if (g_cur == AO_WPN_PULSE)
+                    ao_sound_play(g_snd[S_PULSE_EMPTY], 0, 1.0f, 1.0f, NULL);
+                g_reload = w->reload;
+                g_cool = 0;
+                break;
+            }
+            g_ammo[g_cur] -= cost;
             if (g_cur == AO_WPN_FLAME) {
                 flame_burst(eye, yaw, pitch);
             } else {
