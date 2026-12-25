@@ -66,7 +66,7 @@ static float g_sg_t = -1.0f;   /* tempo desde o disparo; < 0 = parada */
 static const WeaponDef DEF[AO_WPN_COUNT] = {
     {"Pulse rifle M41A", 1.0f / 11.0f, 0.020f, 4000.0f},
     {"Smart gun M56", 1.0f / 13.0f, 0.012f, 4000.0f},
-    {"Lança-chamas M240", 1.0f / 60.0f, 0.10f, 420.0f},
+    {"Lança-chamas M240", 1.0f / 60.0f, 0.0f, 12.0f * 52.0f / 1.6f},
     {"Shotgun", SG_TICK * (SG_STEPS - 1), 0.0f, 4000.0f},
 };
 /* Valores do Alien Trilogy (levantados do executável pelo AlienTrilogyResurrection):
@@ -308,21 +308,29 @@ static void hitscan(const AoLevel *lv, const float *eye, float yaw, float pitch,
     hitscan_ex(lv, eye, yaw, pitch, spread, range, smart, 1, -1);
 }
 
+/* Lança-chamas igual ao do AvP do usuário (bh_weap.c, build do Switch, e5932f9):
+ * uma chama a cada 1/120 s, para a frente a ((rand&511)+1100)*16 mm/s
+ * (17,6 a 25,8 m/s), para os lados ±512 mm/s, vida de 0,5 s: o jato chega a ~12 m. */
+#define UNITS_PER_M (EYE_UNITS / 1.6f)
+#define EYE_UNITS 52.0f
 static void flame_burst(const float *eye, float yaw, float pitch)
 {
     float m[3];
     muzzle(eye, yaw, pitch, m);
-    for (int i = 0; i < 2; i++) {
+    float f3[3] = {cosf(yaw) * cosf(pitch), sinf(yaw) * cosf(pitch), sinf(pitch)};
+    float r3[3] = {-sinf(yaw), cosf(yaw), 0.0f};
+    float u3[3] = {-cosf(yaw) * sinf(pitch), -sinf(yaw) * sinf(pitch), cosf(pitch)};
+    for (int i = 0; i < 2; i++) {   /* 2 a cada 1/60 s = 120 por segundo */
         Fx *f = spawn(1);
         if (!f)
             return;
-        float d[3];
-        dir_from(yaw, pitch, DEF[AO_WPN_FLAME].spread, d);
-        float sp = 520.0f + frand() * 160.0f;
+        float fwd = (float)(((rand() & 511) + 1100) * 16) / 1000.0f * UNITS_PER_M;
+        float side = (float)((rand() & 1023) - 512) / 1000.0f * UNITS_PER_M;
+        float up = (float)((rand() & 1023) - 512) / 1000.0f * UNITS_PER_M;
         memcpy(f->p, m, sizeof(m));
         for (int k = 0; k < 3; k++)
-            f->v[k] = d[k] * sp;
-        f->max_life = f->life = 0.55f + frand() * 0.25f;
+            f->v[k] = f3[k] * fwd + r3[k] * side + u3[k] * up;
+        f->max_life = f->life = 0.5f;
         f->size = 1.2f;
         f->grow = 24.0f + frand() * 10.0f;
     }
@@ -449,9 +457,7 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
                     np[0] = f->p[0]; np[1] = f->p[1]; np[2] = f->p[2];
                 }
             } else if (f->kind == 1) {
-                f->v[2] += 90.0f * dt;   /* chama sobe */
-                float drag = 1.0f - 1.6f * dt;
-                f->v[0] *= drag; f->v[1] *= drag;
+                /* sem arrasto: a chama do AvP segue reta até acabar a vida */
                 if (!ao_point_open(lv, np[0], np[1], np[2])) {
                     /* espalha na parede */
                     f->v[0] *= -0.15f; f->v[1] *= -0.15f; f->v[2] = fabsf(f->v[2]) * 0.3f + 40.0f;
