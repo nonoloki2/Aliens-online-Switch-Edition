@@ -12,6 +12,7 @@
 #include "level.h"
 #include "render.h"
 #include "weapon.h"
+#include "rif.h"
 
 #ifdef __SWITCH__
 #include <switch.h>
@@ -174,6 +175,8 @@ int main(int argc, char **argv)
         else if (!strcmp(argv[i], "--nofog")) nofog = 1;
         else if (!strcmp(argv[i], "--fov") && i + 1 < argc) fov = (float)atof(argv[++i]);
         else if (!strcmp(argv[i], "--size") && i + 1 < argc) sscanf(argv[++i], "%dx%d", &win_w, &win_h);
+        else if (!strcmp(argv[i], "--rifdump") && i + 2 < argc)
+            return ao_rif_dump(argv[i + 1], atoi(argv[i + 2]));
         else if (!strcmp(argv[i], "--audiotest") && i + 3 < argc) {
             snprintf(g_datadir, sizeof(g_datadir), "%s", AO_DATA_DEFAULT);
             for (int j = 1; j < argc; j++)
