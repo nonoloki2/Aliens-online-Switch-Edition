@@ -5,6 +5,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "at.h"
 #include "audio.h"
 #include "data.h"
 
@@ -14,13 +15,15 @@ enum {
     S_SMART1, S_SMART2, S_SMART3,
     S_FLAME_START, S_FLAME_LOOP, S_FLAME_END,
     S_ALIEN_DEATH,
+    S_SG_FIRE, S_SG_PUMP,
     S_COUNT
 };
 static const char *SND_FILE[S_COUNT] = {
-    "pulse_start.wav", "pulse_loop.wav", "pulse_end.wav", "pulse_empty.wav",
-    "smart1.wav", "smart2.wav", "smart3.wav",
-    "flame_start.wav", "flame_loop.wav", "flame_end.wav",
-    "alien_death.wav",
+    "avp_sounds/pulse_start.wav", "avp_sounds/pulse_loop.wav", "avp_sounds/pulse_end.wav", "avp_sounds/pulse_empty.wav",
+    "avp_sounds/smart1.wav", "avp_sounds/smart2.wav", "avp_sounds/smart3.wav",
+    "avp_sounds/flame_start.wav", "avp_sounds/flame_loop.wav", "avp_sounds/flame_end.wav",
+    "avp_sounds/alien_death.wav",
+    "alien_trilogy/shotgun_fire.wav", "alien_trilogy/shotgun_pump.wav",
 };
 static AoSound *g_snd[S_COUNT];
 
@@ -38,15 +41,33 @@ static const char *OV_FILE[AO_WPN_COUNT][OV_MAX] = {
     {"Rifle1.pcx", "Rifle 2.pcx", "RIFLE6.PCX", "RIFLE5.PCX", "RIFLE4.PCX", "RIFLE3.PCX"},
     {"SMART1.PCX", "SMART2.PCX", "SMART7.PCX", "SMART6.PCX", "SMART5.PCX", "SMART4.PCX", "SMART3.PCX"},
     {"LAUNCH1.PCX", "LAUNCH2.PCX", "LAUNCH7.PCX", "LAUNCH6.PCX", "LAUNCH5.PCX", "LAUNCH4.PCX", "LAUNCH3.PCX"},
+    {"SHOTGUN0.PCX", "SHOTGUN1.PCX"},   /* só se faltar o Alien Trilogy */
 };
 static int g_ov[AO_WPN_COUNT][OV_MAX], g_nov[AO_WPN_COUNT];
 static float g_raise;   /* 1 -> 0 durante a animação de sacar */
+
+/* Shotgun do Alien Trilogy (SHOTGUN.B16): seção 0 = parada, seção 1 = 5 quadros
+ * (2 de clarão, 3 do pump). Passo 0 = parada; 1..7 = disparo com os quadros
+ * 0,1,2,3,4,3,2 da seção 1. Deslocamentos do canto superior esquerdo em relação
+ * ao ponto de apoio (centro, embaixo), em pixels da tela original de 320x200. */
+#define SG_STEPS 8
+#define SG_TICK 0.13f       /* duração de cada passo do disparo */
+#define SG_PUMP_STEP 4      /* o som do pump entra neste passo */
+static const int SG_IDLE_DIM[1][2] = {{84, 80}};
+static const int SG_FIRE_DIM[5][2] = {{72, 104}, {76, 92}, {72, 84}, {64, 84}, {76, 92}};
+static const signed char SG_IMG[SG_STEPS] = {0, 1, 2, 3, 4, 5, 4, 3};   /* 0 parada, 1..5 seção 1 */
+static const signed char SG_OFF[SG_STEPS][2] = {
+    {-37, -76}, {-26, -100}, {-29, -90}, {-24, -81}, {-21, -82}, {-37, -87}, {-21, -82}, {-24, -81}};
+static int g_sg_img[6], g_sg_ok;
+static float g_sg_t = -1.0f;   /* tempo desde o disparo; < 0 = parada */
 
 static const WeaponDef DEF[AO_WPN_COUNT] = {
     {"Pulse rifle M41A", 1.0f / 11.0f, 0.020f, 4000.0f},
     {"Smart gun M56", 1.0f / 13.0f, 0.012f, 4000.0f},
     {"Lança-chamas M240", 1.0f / 60.0f, 0.10f, 420.0f},
+    {"Shotgun", SG_TICK * (SG_STEPS - 1), 0.075f, 2600.0f},
 };
+#define SG_PELLETS 8
 
 /* ---- efeitos ---- */
 typedef struct {
@@ -69,7 +90,7 @@ void ao_weapons_init(void)
     char path[640];
     int ok = 0;
     for (int i = 0; i < S_COUNT; i++) {
-        snprintf(path, sizeof(path), "%s/avp_sounds/%s", g_datadir, SND_FILE[i]);
+        snprintf(path, sizeof(path), "%s/%s", g_datadir, SND_FILE[i]);
         if (i <= S_PULSE_EMPTY)   /* pulse rifle: exatamente como o OpenAL do AvP toca */
             g_snd[i] = ao_sound_load_avp(path, i == S_PULSE_LOOP);
         else
@@ -77,9 +98,10 @@ void ao_weapons_init(void)
         if (g_snd[i])
             ok++;
         else
-            ao_log("arma: som %s ausente (rode tools/avp_sounds.py)", path);
+            ao_log("arma: som %s ausente (rode tools/%s)", path,
+                   i >= S_SG_FIRE ? "alien_trilogy.py" : "avp_sounds.py");
     }
-    ao_log("armas: %d de %d sons do AvP carregados", ok, S_COUNT);
+    ao_log("armas: %d de %d sons carregados", ok, S_COUNT);
 }
 
 void ao_weapons_init_view(void)
@@ -95,13 +117,51 @@ void ao_weapons_init_view(void)
             g_ov[w][g_nov[w]++] = id;
         }
     }
-    ao_log("arma na tela: %d/%d/%d quadros", g_nov[0], g_nov[1], g_nov[2]);
+    /* shotgun do Alien Trilogy, se o usuário extraiu */
+    AoAtImage im[6];
+    snprintf(path, sizeof(path), "%s/alien_trilogy/SHOTGUN.B16", g_datadir);
+    int n0 = ao_at_b16_load(path, 0, SG_IDLE_DIM, 1, im, 1);
+    int n1 = n0 == 1 ? ao_at_b16_load(path, 1, SG_FIRE_DIM, 5, im + 1, 5) : -1;
+    g_sg_ok = n0 == 1 && n1 == 5;
+    for (int i = 0; i < (n0 > 0 ? n0 : 0) + (n1 > 0 ? n1 : 0); i++) {
+        if (g_sg_ok)
+            g_sg_img[i] = ao_render_overlay_rgba(im[i].rgba, im[i].w, im[i].h);
+        ao_at_image_free(&im[i]);
+    }
+    for (int i = 0; g_sg_ok && i < 6; i++)
+        if (g_sg_img[i] < 0)
+            g_sg_ok = 0;
+    if (!g_sg_ok)
+        ao_log("arma na tela: shotgun do Alien Trilogy ausente (%s), usando a do jogo", path);
+    ao_log("arma na tela: %d/%d/%d quadros, shotgun %s", g_nov[0], g_nov[1], g_nov[2],
+           g_sg_ok ? "do Alien Trilogy" : "do Aliens Online");
     g_raise = 1.0f;
+}
+
+static void draw_shotgun_at(float moving, float t)
+{
+    int step = g_sg_t < 0 ? 0 : 1 + (int)(g_sg_t / SG_TICK);
+    if (step >= SG_STEPS)
+        step = 0;
+    int id = g_sg_img[(int)SG_IMG[step]], iw, ih;
+    ao_render_overlay_size(id, &iw, &ih);
+    const float s = 2.6f;
+    /* ponto de apoio: centro embaixo da tela virtual 640x480 (origem embaixo) */
+    float ax = 320.0f + sinf(t * 6.0f) * 6.0f * moving;
+    float ay = -fabsf(cosf(t * 6.0f)) * 5.0f * moving - g_raise * 90.0f * s;
+    float kick = g_kick > 0 ? g_kick * 6.0f : 0.0f;
+    float x = ax + SG_OFF[step][0] * s;
+    float y = ay - (SG_OFF[step][1] + ih) * s - kick;
+    ao_render_overlay(id, x, y, s, 1.0f, 1.0f, 1.0f);
 }
 
 /* Desenha a arma atual. moving = 0..1 (balanço ao andar), t = tempo em segundos. */
 void ao_weapons_draw(float moving, float t)
 {
+    if (g_cur == AO_WPN_SHOTGUN && g_sg_ok) {
+        draw_shotgun_at(moving, t);
+        return;
+    }
     int w = g_cur, n = g_nov[w];
     if (n < 1)
         return;
@@ -151,6 +211,7 @@ void ao_weapons_select(int id)
     g_loop_h = 0;
     g_held = 0;
     g_cur = id;
+    g_sg_t = -1.0f;
     g_cool = 0.35f;   /* tempo de troca */
     g_raise = 1.0f;
     ao_log("arma: %s", DEF[id].name);
@@ -323,7 +384,26 @@ int ao_weapons_update(const AoLevel *lv, const float *eye, float yaw, float pitc
     } else {
         pitch_timer = 0.125f;
     }
-    if (g_held) {
+    /* shotgun: um tiro por ciclo (clarão, depois o pump); segurando, repete */
+    if (g_sg_t >= 0) {
+        float prev = g_sg_t;
+        g_sg_t += dt;
+        float pump = (SG_PUMP_STEP - 1) * SG_TICK;
+        if (prev < pump && g_sg_t >= pump)
+            ao_sound_play(g_snd[S_SG_PUMP], 0, 1.0f, 1.0f, NULL);
+        if (g_sg_t >= (SG_STEPS - 1) * SG_TICK)
+            g_sg_t = -1.0f;
+    }
+    if (g_cur == AO_WPN_SHOTGUN) {
+        if (g_held && g_sg_t < 0 && g_cool <= 0) {
+            for (int i = 0; i < SG_PELLETS; i++)
+                hitscan(lv, eye, yaw, pitch, w->spread, w->range, 0);
+            ao_sound_play(g_snd[S_SG_FIRE], 0, 1.0f, 1.0f, NULL);
+            g_sg_t = 0.0f;
+            g_flash = 1.0f;
+            g_kick = 1.0f;
+        }
+    } else if (g_held) {
         while (g_cool <= 0) {
             g_cool += w->interval;
             if (g_cur == AO_WPN_FLAME) {

@@ -1,6 +1,8 @@
 #ifndef AO_RENDER_H
 #define AO_RENDER_H
 
+#include <stdint.h>
+
 #include "level.h"
 
 typedef enum { AO_LOOK_VOODOO = 0, AO_LOOK_MODERN = 1 } AoLook;
@@ -39,6 +41,8 @@ int ao_render_screenshot(const char *path, int w, int h);
 void ao_render_cfg_default(AoRenderCfg *cfg, AoLook look);
 /* Arma em primeira pessoa: imagem PCX (fundo = índice 0). Devolve id ou -1. */
 int ao_render_overlay_load(const char *path);
+/* Mesma coisa a partir de RGBA em memória (alfa 0 = transparente; o buffer é alterado). */
+int ao_render_overlay_rgba(uint8_t *rgba, int w, int h);
 void ao_render_overlay_size(int id, int *w, int *h);
 /* Enfileira para o próximo quadro: x, y = canto inferior esquerdo numa tela virtual
  * de 640x480 (centrada na horizontal), escala, e cor multiplicada (luz do local). */

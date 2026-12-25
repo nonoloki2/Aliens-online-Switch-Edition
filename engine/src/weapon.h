@@ -8,7 +8,9 @@
  * vêm do AvP (1999) do usuário, extraídos por tools/avp_sounds.py para
  * <dados>/avp_sounds/ — os originais do Aliens Online foram descartados a pedido. */
 
-typedef enum { AO_WPN_PULSE = 0, AO_WPN_SMART, AO_WPN_FLAME, AO_WPN_COUNT } AoWeaponId;
+/* A shotgun usa as imagens e os sons do Alien Trilogy (PC) do usuário, extraídos
+ * por tools/alien_trilogy.py para <dados>/alien_trilogy/. */
+typedef enum { AO_WPN_PULSE = 0, AO_WPN_SMART, AO_WPN_FLAME, AO_WPN_SHOTGUN, AO_WPN_COUNT } AoWeaponId;
 
 void ao_weapons_init(void);
 void ao_weapons_select(int id);

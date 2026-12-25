@@ -529,13 +529,21 @@ int ao_render_overlay_load(const char *path)
         rgba[i * 4 + 2] = key ? 0 : c[2];
         rgba[i * 4 + 3] = key ? 0 : 255;
     }
-    dilate(rgba, img.w, img.h);
-    int id = g_nov++;
-    g_ov[id].tex = upload(rgba, img.w, img.h, 0, 0);
-    g_ov[id].w = img.w;
-    g_ov[id].h = img.h;
+    int id = ao_render_overlay_rgba(rgba, img.w, img.h);
     free(rgba);
     ao_pcx_free(&img);
+    return id;
+}
+
+int ao_render_overlay_rgba(uint8_t *rgba, int w, int h)
+{
+    if (g_nov >= MAX_OVERLAYS || !rgba || w <= 0 || h <= 0)
+        return -1;
+    dilate(rgba, w, h);
+    int id = g_nov++;
+    g_ov[id].tex = upload(rgba, w, h, 0, 0);
+    g_ov[id].w = w;
+    g_ov[id].h = h;
     return id;
 }
 
