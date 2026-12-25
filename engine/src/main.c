@@ -17,9 +17,11 @@
 #include <switch.h>
 #define AO_DATA_DEFAULT "sdmc:/switch/aliens/data"
 #define AO_LOG_PATH "sdmc:/switch/aliens/aliens_log.txt"
+#define AO_TUNE_PATH "sdmc:/switch/aliens/afinacao.txt"
 #else
 #define AO_DATA_DEFAULT "data"
 #define AO_LOG_PATH "aliens_log.txt"
+#define AO_TUNE_PATH "afinacao.txt"
 #endif
 
 #define EYE_H 52.0f      /* olho do fuzileiro acima dos pés */
@@ -281,6 +283,7 @@ int main(int argc, char **argv)
 
     ao_audio_init();
     ao_weapons_init();
+    ao_weapons_tune_load(AO_TUNE_PATH);
 
     SDL_GameController *pad = NULL;
     for (int i = 0; i < SDL_NumJoysticks(); i++)
@@ -328,6 +331,11 @@ int main(int argc, char **argv)
                     ao_weapons_cycle(-1);
                 if (k >= SDLK_1 && k <= SDLK_3)
                     ao_weapons_select(k - SDLK_1);
+                /* afinação do som da arma atual, para comparar com o AvP no ouvido */
+                if (k == SDLK_EQUALS || b == SDL_CONTROLLER_BUTTON_DPAD_UP)
+                    ao_weapons_tune(1, AO_TUNE_PATH);
+                if (k == SDLK_MINUS || b == SDL_CONTROLLER_BUTTON_DPAD_DOWN)
+                    ao_weapons_tune(-1, AO_TUNE_PATH);
                 if (k == SDLK_PAGEUP || b == SDL_CONTROLLER_BUTTON_DPAD_RIGHT) {
                     mi = (mi + 1) % nmaps;
                     load_map(maps[mi]);
